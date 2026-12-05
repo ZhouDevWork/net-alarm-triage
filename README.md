@@ -32,7 +32,7 @@ net-alarm-triage/
 │   └── web/                # WebUI 服务，详见 nat/web/README.md（前端在 web/static/）
 ├── config/                 # rules / commands / models，详见 config/README.md
 ├── samples/                # 样例数据（5 条告警 + 回显），详见 samples/README.md
-├── tests/                  # unittest（150 项，全离线），详见 tests/README.md
+├── tests/                  # unittest（151 项，全离线），详见 tests/README.md
 ├── dist/                   # 打包产物（git 忽略）
 ├── logs/                   # 运行日志（git 忽略）
 └── out/                    # 样例运行产物（可删除重建）
