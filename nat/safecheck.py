@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 # 各厂商只读查询命令的起始动词
 READ_ONLY_VERBS: dict[str, tuple[str, ...]] = {
@@ -42,6 +43,18 @@ _SHELL_META = re.compile(r"[;|&`$<>(){}\[\]*?~\\\"']")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _INTERFACE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9/.\-:]{0,63}$")
 
+# 只折叠普通空白（含全角空格、制表符、\f\v），保留 \r\n 交给 _CONTROL 拒绝。
+# 换行是多条命令的边界，绝不能归一化成空格，否则 "display version\nreboot" 会被拼成一条。
+_SPACES = re.compile(r"[ \t\f\v\u00a0\u3000]+")
+
+# 只读但输出含敏感配置（账号、密钥、完整配置），默认不进报告，需人工确认
+_SENSITIVE = re.compile(
+    r"(?:display|show)\s+"
+    r"(?:current-configuration|saved-configuration|startup|running-config|startup-config"
+    r"|local-user|aaa)\b",
+    re.I,
+)
+
 MAX_COMMAND_LENGTH = 256
 
 
@@ -53,11 +66,21 @@ def _deny(reason: str) -> dict[str, object]:
     return {"safe": False, "reason": reason}
 
 
+def _normalize(text: str) -> str:
+    """判定前归一化：全角转半角、制表符/全角空格折成空格、折叠多空格、去首尾空白。
+
+    NFKC 会把全角 "｜"→"|"、">"→"＞" 等还原，因此归一化必须在元字符检查之前做，
+    否则全角写法可以绕过 _SHELL_META（已实测：'display version｜include up' 曾被放行）。
+    """
+    folded = unicodedata.normalize("NFKC", text)
+    return _SPACES.sub(" ", folded).strip()
+
+
 def check(command: object, vendor: str = "") -> dict[str, object]:
-    """返回 {"safe": bool, "reason": str}，严格两字段。"""
+    """返回 {"safe": bool, "reason": str}，严格两字段（存量契约，勿增字段）。"""
     if not isinstance(command, str):
         return _deny("命令不是字符串，拒绝执行")
-    text = command.strip()
+    text = _normalize(command)
     if not text:
         return _deny("空命令，拒绝执行")
     if len(text) > MAX_COMMAND_LENGTH:
@@ -81,6 +104,24 @@ def check(command: object, vendor: str = "") -> dict[str, object]:
             return _deny(f"命中高危关键字：{label}，属于写配置/高危命令，禁止执行")
 
     return {"safe": True, "reason": "只读查询命令，允许执行"}
+
+
+def classify(command: object, vendor: str = "") -> dict[str, object]:
+    """在 check() 两字段契约之外，额外标记“只读但敏感”的命令。
+
+    返回值：{"safe": bool, "reason": str, "sensitive": bool}
+    sensitive=True 表示命令本身只读，但会把完整配置/账号信息打到终端，默认不进报告。
+    """
+    verdict = check(command, vendor)
+    if not verdict["safe"] or not isinstance(command, str):
+        return {**verdict, "sensitive": False}
+    if _SENSITIVE.search(_normalize(command)) is None:
+        return {**verdict, "sensitive": False}
+    return {
+        "safe": True,
+        "reason": "只读命令，但输出包含敏感配置信息（账号/密钥/完整配置），需人工确认后执行",
+        "sensitive": True,
+    }
 
 
 def assert_safe(command: str, vendor: str = "") -> str:

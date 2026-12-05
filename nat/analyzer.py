@@ -334,20 +334,38 @@ def _vendor_for(
 
 
 def _commands_for(
-    commands_cfg: dict[str, Any], vendor: str, intent: str, interface: str, default_vendor: str
-) -> tuple[list[str], bool]:
+    commands_cfg: dict[str, Any],
+    vendor: str,
+    intent: str,
+    interface: str,
+    default_vendor: str,
+    allow_sensitive: bool = False,
+) -> tuple[list[str], bool, list[str]]:
+    """返回 (可用命令, 是否厂商兜底, 被隐藏的敏感命令)。
+
+    “只读但敏感”的命令（如 display saved-configuration）默认不进报告：
+    报告会被推送到值班群，完整配置里的账号/密钥不应随手扩散。
+    """
     vendors = commands_cfg.get("vendors", {})
     actual = vendor if vendor in vendors else default_vendor
     fell_back = actual != vendor
     entry = vendors.get(actual, {})
     templates = entry.get("intents", {}).get(intent, [])
-    result = []
+    result: list[str] = []
+    skipped: list[str] = []
     for template in templates:
         try:
-            result.append(safecheck.render_command(template, interface))
+            cmd = safecheck.render_command(template, interface)
         except safecheck.UnsafeCommand:
             continue
-    return result, fell_back
+        verdict = safecheck.classify(cmd, actual)
+        if not verdict["safe"]:
+            continue
+        if verdict["sensitive"] and not allow_sensitive:
+            skipped.append(cmd)
+            continue
+        result.append(cmd)
+    return result, fell_back, skipped
 
 
 def _intents_for_root(root_type: str, rules: RuleSet) -> list[str]:
@@ -376,6 +394,7 @@ def _build_steps(
     bundle: Bundle,
     commands_cfg: dict[str, Any],
     missing_evidence: list[str],
+    allow_sensitive: bool = False,
 ) -> list[Step]:
     default_vendor = str(commands_cfg.get("default_vendor", "huawei"))
     intents = _intents_for_root(root_type, rules)
@@ -402,7 +421,12 @@ def _build_steps(
         for device in group.devices:
             alarm = next((a for a in group.alarms if a.device_name == device), group.alarms[0])
             vendor, defaulted = _vendor_for(alarm, meta, bundle, default_vendor)
-            cmds, fell_back = _commands_for(commands_cfg, vendor, intent, object_label, default_vendor)
+            cmds, fell_back, hidden = _commands_for(
+                commands_cfg, vendor, intent, object_label, default_vendor, allow_sensitive
+            )
+            if hidden:
+                note = "含敏感配置的只读命令已默认隐藏（" + "、".join(hidden) + "），需人工确认后执行"
+                step.note = f"{step.note}；{note}" if step.note else note
             vendors_cfg = commands_cfg.get("vendors", {})
             used_vendor = vendor if vendor in vendors_cfg else default_vendor
             label = vendors_cfg.get(used_vendor, {}).get("label", used_vendor)
@@ -498,6 +522,7 @@ def analyze_group(
     bundle: Bundle,
     meta: dict[str, Any],
     commands_cfg: dict[str, Any],
+    allow_sensitive: bool = False,
 ) -> Analysis:
     alarms = list(group.alarms)
     types = [group.fault_types[a.alarm_id] for a in alarms]
@@ -586,7 +611,9 @@ def analyze_group(
     if unrelated:
         missing_evidence.append("同组告警因果链不成立：" + "、".join(a.alarm_id for a in unrelated))
 
-    steps = _build_steps(group, root_type, rules, meta, bundle, commands_cfg, missing_evidence)
+    steps = _build_steps(
+        group, root_type, rules, meta, bundle, commands_cfg, missing_evidence, allow_sensitive
+    )
     impact = _impact_lines(group, root_type, rules, meta, bundle)
     risk, risk_reasons = _assess_risk(root, root_type, group, rules, meta)
     collection_ok = bundle.provided and all(bundle.status_of(d) in {"ok", "partial"} for d in group.devices)
@@ -722,8 +749,9 @@ def analyze_all(
     bundle: Bundle,
     meta: dict[str, Any],
     commands_cfg: dict[str, Any],
+    allow_sensitive: bool = False,
 ) -> list[Analysis]:
     return [
-        analyze_group(group, rules, bundle, meta, commands_cfg)
+        analyze_group(group, rules, bundle, meta, commands_cfg, allow_sensitive)
         for group in route_result.groups
     ]

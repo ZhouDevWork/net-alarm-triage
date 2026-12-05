@@ -115,7 +115,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     if not command:
         print("缺少待校验命令：位置参数 command 或 --command", file=sys.stderr)
         return 2
-    verdict = safecheck.check(command, args.vendor)
+    verdict = safecheck.classify(command, args.vendor)
     _print_json(verdict)
     return 0 if verdict.get("safe") else 1
 

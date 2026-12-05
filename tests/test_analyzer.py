@@ -6,7 +6,7 @@ import unittest
 
 from tests import load_sample
 from nat import safecheck
-from nat.analyzer import _format_template, analyze_all, iface_key, render_report
+from nat.analyzer import _commands_for, _format_template, analyze_all, iface_key, render_report
 from nat.evidence import parse_device_output
 from nat.models import parse_alarms, parse_meta
 from nat.router import route
@@ -181,6 +181,21 @@ class AnalyzerTest(unittest.TestCase):
         )
         evidence = " ".join(analysis.hypotheses[0].evidence)
         self.assertNotIn("changed state to up", evidence)
+
+    def test_sensitive_command_hidden_by_default(self) -> None:
+        cfg = {
+            "default_vendor": "huawei",
+            "vendors": {"huawei": {"label": "华为", "intents": {
+                "logbuffer": ["display logbuffer", "display saved-configuration"],
+            }}},
+        }
+        cmds, _fell_back, hidden = _commands_for(cfg, "huawei", "logbuffer", "", "huawei")
+        self.assertIn("display logbuffer", cmds)
+        self.assertNotIn("display saved-configuration", cmds)
+        self.assertEqual(hidden, ["display saved-configuration"])
+        shown, _, hidden_full = _commands_for(cfg, "huawei", "logbuffer", "", "huawei", allow_sensitive=True)
+        self.assertIn("display saved-configuration", shown)
+        self.assertEqual(hidden_full, [])
 
     def test_impact_template_with_stray_braces_does_not_crash(self) -> None:
         self.assertEqual(_format_template("{objects} 中断", "GE1/0/1"), "GE1/0/1 中断")
