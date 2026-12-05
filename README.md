@@ -32,7 +32,7 @@ net-alarm-triage/
 │   └── web/                # WebUI 服务，详见 nat/web/README.md（前端在 web/static/）
 ├── config/                 # rules / commands / models，详见 config/README.md
 ├── samples/                # 样例数据（5 条告警 + 回显），详见 samples/README.md
-├── tests/                  # unittest（149 项，全离线），详见 tests/README.md
+├── tests/                  # unittest（150 项，全离线），详见 tests/README.md
 ├── dist/                   # 打包产物（git 忽略）
 ├── logs/                   # 运行日志（git 忽略）
 └── out/                    # 样例运行产物（可删除重建）
@@ -131,6 +131,18 @@ start.bat check-cmd "display interface brief" --vendor huawei
   `ProviderConfig.temperature` 支持按 provider 覆盖；若仍收到含 temperature 的 400，会自动去掉该字段重试一次。
 - 推理类模型**必须先输出 `reasoning_content` 再输出 `content`**，请求里若带 `max_tokens` 容易被思考内容吃满而拿到空 `content`；
   客户端不设置 `max_tokens`，避免"空内容"误判。
+
+### 耗时与"报告不完整"的保障
+
+- **并行化**：多个分组的根因推理、多个分组的简报生成互不依赖，已用线程池并行调用（审计写入加锁）。
+  样例数据（2 组）端到端从 55s 降到 **35s**，其中路由 10.8s、并行推理 5.0s、并行简报 19.4s 是关键路径。
+- **报告不会被模型截断**：完整报告的标题、分组概况、证据、排查步骤、风险标记全部由规则引擎确定性渲染；
+  模型只产出"根因猜想 + 证据引用"短 JSON（2~4 条）。模型输出不合规/超时/被截断时整段丢弃并回退规则版，
+  页面不会出现"半截报告"。
+- **页面可自查**：分析结果里显示「各步耗时」与「报告完整性（7 个固定标题齐全）」；
+  `audit.json` 的 `steps` 也逐条记录 `step/provider/model/latency_ms`，慢在哪一步可以直接定位。
+- 单次调用超时默认 90s（`config/models.json` 的 `defaults.timeout_seconds`），
+  推理模型（qwen3.8-max、kimi-k3.1-pro）单组长报告仍可能接近这个量级，追求速度时把 analyzer 主模型保持为 deepseek 即可。
 
 Key 读取顺序：环境变量 `NAT_DEEPSEEK_API_KEY` / `NAT_QWEN_API_KEY` / `NAT_KIMI_API_KEY`
 > `config/secrets.local.json`（已被 `.gitignore` 忽略）> 交互询问（`--no-prompt` 可关闭询问）。
