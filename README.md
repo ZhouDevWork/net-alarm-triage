@@ -32,7 +32,7 @@ net-alarm-triage/
 │   └── web/                # WebUI 服务，详见 nat/web/README.md（前端在 web/static/）
 ├── config/                 # rules / commands / models，详见 config/README.md
 ├── samples/                # 样例数据（5 条告警 + 回显），详见 samples/README.md
-├── tests/                  # unittest（151 项，全离线），详见 tests/README.md
+├── tests/                  # unittest（152 项，全离线），详见 tests/README.md
 ├── dist/                   # 打包产物（git 忽略）
 ├── logs/                   # 运行日志（git 忽略）
 └── out/                    # 样例运行产物（可删除重建）
@@ -198,6 +198,9 @@ NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek
   （避免把告警与设备回显暴露到办公网）。
 - 四个入口：**故障分析**（上传 alarms / meta / devices，或一键载入内置样例）、**命令校验**、
   **模型设置**（脱敏展示 Key、保存 Key 到 `config/secrets.local.json`、调整角色主/备绑定）、**自检**。
+- 分析结果支持**复制**与**下载**：每个分组可复制简报/完整报告，也可「下载 TXT」（简报+报告）
+  或「下载 JSON」（该分组的结构化结果）；结论卡右上角「下载全部分析结果 JSON」导出完整结果
+  （含分组、简报、报告、审计与模型来源）。下载全部在浏览器本地生成，不上传、不落服务器。
 - 三个文件各自是一个"文件盒子"：载入后显示文件名，盒子右上角的**删除**按钮只移除该文件，
   底部「全部清空」一次清空三个；分析成功后自动清空全部文件选择（结果仍保留在页面下方），
   这样下一次分析必须重新选文件，不会把上一批文件偷偷带进来。

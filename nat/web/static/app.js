@@ -56,6 +56,8 @@ document.querySelectorAll(".tab").forEach((tab) => {
 // 每个槽位存 {data, name}；三个文件是"盒子"，各自带一个删除按钮，
 // 可以单独移除某个文件，避免旧文件残留到下一次分析。
 const fileState = { alarms: null, meta: null, devices: null };
+// 最近一次分析结果：供"下载全部分析结果 JSON"使用。
+let lastResult = null;
 const FILE_SLOTS = [
   { key: "alarms", label: "告警", input: "file-alarms", name: "name-alarms", box: "box-alarms", del: "del-alarms" },
   { key: "meta", label: "元数据", input: "file-meta", name: "name-meta", box: "box-meta", del: "del-meta" },
@@ -177,6 +179,7 @@ const STATUS_TEXT = {
 };
 
 function renderAnalyze(data) {
+  lastResult = data;
   $("analyze-result").hidden = false;
   const list = $("summary-list");
   list.innerHTML = "";
@@ -220,10 +223,37 @@ function renderAnalyze(data) {
     const btns = el("div", "actions");
     const btnBrief = el("button", "ghost", "复制简报");
     const btnReport = el("button", "ghost", "复制完整报告");
+    const btnTxt = el("button", "ghost", "下载 TXT");
+    const btnJson = el("button", "ghost", "下载 JSON");
     btnBrief.addEventListener("click", () => copyText(group.brief, btnBrief));
     btnReport.addEventListener("click", () => copyText(group.report, btnReport));
+
+    // TXT：值班简报 + 完整报告，便于直接归档或转发。
+    btnTxt.addEventListener("click", () => {
+      const base = `${group.group_id}-${safeName(group.name)}`;
+      downloadText(`${base}.txt`, `【值班简报】\n${group.brief}\n\n${group.report}\n`, "text/plain");
+    });
+    // JSON：该分组的结构化结果（含分组信息、简报、报告、状态）。
+    btnJson.addEventListener("click", () => {
+      const base = `${group.group_id}-${safeName(group.name)}`;
+      const payload = {
+        group_id: group.group_id,
+        name: group.name,
+        category: group.category,
+        devices: group.devices,
+        status: data.status,
+        reason: data.reason,
+        models: data.models,
+        brief: group.brief,
+        report: group.report,
+      };
+      downloadText(`${base}.json`, JSON.stringify(payload, null, 2), "application/json");
+    });
+
     btns.appendChild(btnBrief);
     btns.appendChild(btnReport);
+    btns.appendChild(btnTxt);
+    btns.appendChild(btnJson);
     card.appendChild(btns);
 
     const brief = el("pre", "code brief", group.brief);
@@ -235,6 +265,16 @@ function renderAnalyze(data) {
     wrap.appendChild(card);
   });
 
+  if (!renderAnalyze._boundDownload) {
+    // 每次分析后只需绑一次；结果通过 lastResult 取最新值。
+    renderAnalyze._boundDownload = true;
+    $("btn-download-all").addEventListener("click", () => {
+      if (!lastResult) return;
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      downloadText(`告警分析结果-${stamp}.json`, JSON.stringify(lastResult, null, 2), "application/json");
+    });
+  }
+
   $("audit-view").textContent = JSON.stringify(
     {
       dropped: data.audit.dropped,
@@ -245,6 +285,23 @@ function renderAnalyze(data) {
     null,
     2
   );
+}
+
+function safeName(text) {
+  return String(text || "group").replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 40);
+}
+
+function downloadText(filename, text, mime) {
+  const blob = new Blob([text], { type: `${mime};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // 立刻回收，避免长时间占用内存；部分浏览器需要延迟一帧。
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function copyText(text, button) {

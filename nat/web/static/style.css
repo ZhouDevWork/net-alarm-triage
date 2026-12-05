@@ -131,6 +131,9 @@ main { max-width: 1180px; margin: 24px auto 48px; padding: 0 20px; }
 
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
 
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.card-head h2 { margin: 0; }
+
 button {
   font: inherit;
   border-radius: 8px;

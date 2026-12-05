@@ -100,6 +100,18 @@ class WebApiTest(unittest.TestCase):
         self.assertIn("已清空文件选择", js)
         self.assertIn("已移除", js)
 
+    def test_download_buttons_present(self):
+        # 分析结果支持下载：TXT / JSON / 全部分析结果 JSON
+        status, body, _ = self.request("/")
+        html = body.decode("utf-8")
+        self.assertIn('id="btn-download-all"', html)
+
+        status, body, _ = self.request("/static/app.js")
+        js = body.decode("utf-8")
+        for marker in ("下载 TXT", "下载 JSON", "function downloadText",
+                       "告警分析结果-", "application/json"):
+            self.assertIn(marker, js)
+
     def test_static_traversal_rejected(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.request("/static/../run.py")
