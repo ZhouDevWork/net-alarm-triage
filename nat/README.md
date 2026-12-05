@@ -23,6 +23,7 @@ devices.json ┘                                                         │
 | `models.py` | 告警/元数据解析、时间与接口/IP 抽取、字段归一化 | `parse_alarms` / `parse_meta` |
 | `rules.py` | 加载并校验 `config/*.json`；故障类型、分类、因果、意图、时间窗查询 | `load_rules` / `load_commands` |
 | `safecheck.py` | 命令安全闸门：归一化 → 默认拒绝 + 首词白名单 + 注入拦截；敏感命令标记 | `check` / `classify` / `render_command` |
+| `collect.py` | v26.1：按本地清单 SSH 采集只读回显（`paramiko` 延迟导入），产出与手工上传同构 |
 | `evidence.py` | 采集回显解析，只摘取事实、不补全；每条 `Fact` 带原文片段 | `parse_device_output` |
 | `router.py` | Agent1：过滤无效/测试/重复、两阶段分组、信息充足度、`tool_calls` | `route` |
 | `analyzer.py` | Agent2：因果链、根因/衍生、置信度打分、影响、只读排查步骤、风险 | `analyze_all` / `render_report` |

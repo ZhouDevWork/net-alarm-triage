@@ -230,3 +230,50 @@ input:focus, select:focus { outline: 2px solid var(--brand-weak); border-color: 
   .card { padding: 16px; }
   .kv { grid-template-columns: 1fr; }
 }
+/* ---------- v26.1：版本号、设备采集、版本历史 ---------- */
+
+.ver {
+  display: inline-block;
+  margin-left: .4rem;
+  padding: .05rem .45rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #3b4cca;
+  font-size: .72rem;
+  font-weight: 600;
+  vertical-align: middle;
+  letter-spacing: .02em;
+}
+
+.foot-ver { margin-left: .5rem; color: #94a3b8; }
+
+.intent-box {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: .55rem .8rem .7rem;
+  margin: .7rem 0;
+}
+
+.intent-box legend { padding: 0 .3rem; font-size: .8rem; color: var(--muted); }
+
+.mini {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  font-size: .82rem;
+  color: var(--muted);
+}
+
+.intent-box .mini { margin: .18rem .9rem .18rem 0; }
+
+td.empty { color: var(--muted); text-align: center; padding: 1rem; }
+td.mono, .mono { font-family: ui-monospace, Consolas, monospace; }
+
+.changelog h3.ver-title {
+  margin: 1.1rem 0 .4rem;
+  font-size: .95rem;
+  color: #1f2a37;
+}
+
+.changelog ul { margin: .2rem 0 .6rem 1.2rem; }
+.changelog li { line-height: 1.65; color: #374151; }

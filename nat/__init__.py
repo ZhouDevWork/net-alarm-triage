@@ -1,8 +1,11 @@
 """网络告警根因分析（只读）工具包。"""
 
+__version__ = "26.1"
+
 from .agent import AgentRun, AgentStep, merge_device_payloads, run_agent
 from .analyzer import Analysis, analyze_all, render_report
 from .audit import AuditLog
+from .collect import CollectError, Device, collect_devices, load_inventory
 from .evidence import Bundle, parse_device_output
 from .llm import LLMClient, LLMError, NoProviderAvailable, load_registry
 from .models import Alarm, InputError, parse_alarm, parse_alarms, parse_meta
@@ -20,6 +23,8 @@ __all__ = [
     "Alarm",
     "Analysis",
     "Bundle",
+    "CollectError",
+    "Device",
     "Group",
     "InputError",
     "Result",
@@ -30,6 +35,8 @@ __all__ = [
     "assert_safe",
     "brief",
     "check",
+    "collect_devices",
+    "load_inventory",
     "filter_alarms",
     "group_alarms",
     "load_commands",

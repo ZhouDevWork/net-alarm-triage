@@ -48,6 +48,8 @@ document.querySelectorAll(".tab").forEach((tab) => {
     tab.classList.add("active");
     $(`panel-${tab.dataset.tab}`).classList.add("active");
     if (tab.dataset.tab === "models") loadModels();
+    if (tab.dataset.tab === "collect") loadInventory();
+    if (tab.dataset.tab === "changelog") loadChangelog();
   });
 });
 
@@ -472,6 +474,149 @@ $("btn-selftest").addEventListener("click", async () => {
     setStatus(status, err.message, "bad");
   }
 });
+
+/* ---------- 版本号 ---------- */
+
+(async () => {
+  try {
+    const data = await getJSON("/api/version");
+    const text = `v${data.version}`;
+    $("app-version").textContent = text;
+    $("foot-version").textContent = text;
+    $("changelog-version").textContent = text;
+  } catch (err) {
+    /* 版本号只是展示信息，取不到也不影响分析功能 */
+  }
+})();
+
+/* ---------- 设备采集（v26.1，只读命令） ---------- */
+
+let inventoryDevices = [];
+
+function renderInventory(data) {
+  const body = $("inventory-table").querySelector("tbody");
+  body.innerHTML = "";
+  inventoryDevices = data.devices || [];
+  $("inventory-path").textContent = `清单文件：config/${data.path}（共 ${inventoryDevices.length} 台）`;
+  if (!inventoryDevices.length) {
+    const row = document.createElement("tr");
+    const cell = el("td", "empty", "清单为空：请复制 config/devices.example.json 为 config/devices.local.json 后填写设备");
+    cell.colSpan = 5;
+    row.appendChild(cell);
+    body.appendChild(row);
+  }
+  inventoryDevices.forEach((device, index) => {
+    const row = document.createElement("tr");
+    const pick = document.createElement("td");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = true;
+    box.dataset.index = String(index);
+    box.className = "pick-device";
+    pick.appendChild(box);
+    row.appendChild(pick);
+    row.appendChild(el("td", "", device.name));
+    row.appendChild(el("td", "mono", `${device.host}:${device.port}`));
+    row.appendChild(el("td", "", device.vendor));
+    row.appendChild(el("td", device.has_password ? "ok" : "bad", device.has_password ? "已配置" : "缺密码"));
+    body.appendChild(row);
+  });
+  const intentBox = $("intent-box");
+  intentBox.querySelectorAll("label").forEach((node) => node.remove());
+  (data.intents || []).forEach((intent) => {
+    const label = el("label", "mini");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = true;
+    box.dataset.intent = intent;
+    label.appendChild(box);
+    label.appendChild(document.createTextNode(` ${intent}`));
+    intentBox.appendChild(label);
+  });
+}
+
+async function loadInventory() {
+  const status = $("collect-status");
+  setStatus(status, "读取清单…", "");
+  try {
+    renderInventory(await getJSON("/api/inventory"));
+    setStatus(status, "清单已加载", "ok");
+  } catch (err) {
+    setStatus(status, err.message, "bad");
+  }
+}
+
+$("btn-inventory-refresh").addEventListener("click", loadInventory);
+
+$("btn-collect").addEventListener("click", async () => {
+  const status = $("collect-status");
+  const box = $("collect-result");
+  const names = Array.from(document.querySelectorAll(".pick-device"))
+    .filter((node) => node.checked)
+    .map((node) => inventoryDevices[Number(node.dataset.index)].name);
+  const intents = Array.from($("intent-box").querySelectorAll("input[data-intent]"))
+    .filter((node) => node.checked)
+    .map((node) => node.dataset.intent);
+  if (!names.length) { setStatus(status, "请至少勾选一台设备", "bad"); return; }
+  if (!intents.length) { setStatus(status, "请至少勾选一个采集意图", "bad"); return; }
+
+  $("btn-collect").disabled = true;
+  setStatus(status, `采集中：${names.length} 台设备（只执行只读命令，完成后自动断开）…`, "");
+  box.hidden = false;
+  box.textContent = "采集中…";
+  try {
+    const data = await postJSON("/api/collect", {
+      devices: names,
+      intents,
+      paging_off: $("collect-paging-off").checked,
+    });
+    box.textContent = JSON.stringify(data.summary, null, 2);
+    const failed = (data.summary || []).filter((item) => item.status !== "ok");
+    setStatus(
+      status,
+      failed.length ? `完成，但有 ${failed.length} 台异常（见下方）` : "采集完成",
+      failed.length ? "bad" : "ok"
+    );
+    if ($("collect-to-analyze").checked) {
+      fileState.devices = { data: data.devices, name: `设备采集（${names.length} 台）` };
+      refreshFileSummary();
+      document.querySelector('.tab[data-tab="analyze"]').click();
+      setStatus($("analyze-status"), "已把采集结果填入设备回显，可直接开始分析", "ok");
+    }
+  } catch (err) {
+    box.textContent = err.message;
+    setStatus(status, err.message, "bad");
+  } finally {
+    $("btn-collect").disabled = false;
+  }
+});
+
+/* ---------- 版本历史 ---------- */
+
+async function loadChangelog() {
+  const body = $("changelog-body");
+  body.innerHTML = "";
+  try {
+    const data = await getJSON("/api/changelog");
+    data.text.split("\n").forEach((line) => {
+      const text = line.trim();
+      if (!text) return;
+      if (text.startsWith("## ")) body.appendChild(el("h3", "ver-title", text.slice(3)));
+      else if (text.startsWith("# ")) body.appendChild(el("h3", "ver-title", text.slice(2)));
+      else if (text.startsWith("- ")) {
+        const item = el("li", "", text.slice(2));
+        const list = body.lastElementChild;
+        list && list.tagName === "UL" ? list.appendChild(item) : (() => {
+          const ul = document.createElement("ul");
+          ul.appendChild(item);
+          body.appendChild(ul);
+        })();
+      } else body.appendChild(el("p", "hint", text));
+    });
+  } catch (err) {
+    body.appendChild(el("p", "status bad", err.message));
+  }
+}
 
 /* 首屏载入模型信息（失败不打扰用户） */
 loadModels().catch(() => {});

@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from argparse import Namespace
@@ -285,3 +286,106 @@ class WebStartupGuardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CollectApiTest(unittest.TestCase):
+    """v26.1 设备采集与版本历史接口：设备清单用临时文件，采集过程被替换为假数据（不触网）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="nat-collect-"))
+        cls.inventory = cls.tmp / "devices.local.json"
+        cls.inventory.write_text(
+            json.dumps(
+                {
+                    "devices": [
+                        {"name": "SW1", "host": "10.0.0.1", "username": "ops", "password": "p", "vendor": "huawei"}
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        cls.settings = Settings(
+            models_path=ROOT / "config" / "models.json",
+            secrets_path=cls.tmp / "secrets.local.json",
+            inventory_path=cls.inventory,
+            changelog_path=ROOT / "CHANGELOG.md",
+            allow_llm=False,
+        )
+        cls.server = make_server("127.0.0.1", 0, cls.settings)
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def request(self, path, payload=None):
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method="POST" if payload is not None else "GET")
+        req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode())
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode())
+
+    def test_version(self):
+        status, data = self.request("/api/version")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["version"], "26.1")
+
+    def test_changelog(self):
+        status, data = self.request("/api/changelog")
+        self.assertEqual(status, 200)
+        self.assertIn("v26.1", data["text"])
+        self.assertEqual(data["version"], "26.1")
+
+    def test_inventory_masks_password(self):
+        status, data = self.request("/api/inventory")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["devices"][0]["name"], "SW1")
+        self.assertTrue(data["devices"][0]["has_password"])
+        # 只允许布尔标记，不允许把密码原文或 password 字段带出后端
+        self.assertNotIn('"password"', json.dumps(data))
+
+    def test_collect_calls_collector_without_password_leak(self):
+        fake = {
+            "devices": {
+                "SW1": {
+                    "name": "SW1",
+                    "vendor": "huawei",
+                    "collection_status": "ok",
+                    "collected_at": "2026-12-05 22:00:00",
+                    "intents": {"device_health": {"raw": "uptime 30 days", "status": "ok"}},
+                }
+            }
+        }
+        with mock.patch("nat.collect.collect_devices", return_value=fake) as patched:
+            status, data = self.request(
+                "/api/collect", {"devices": ["SW1"], "intents": ["device_health"], "paging_off": False}
+            )
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["summary"][0]["status"], "ok")
+        self.assertNotIn('"password"', json.dumps(data))
+        passed_devices = patched.call_args[0][0]
+        self.assertEqual([device.name for device in passed_devices], ["SW1"])
+
+    def test_collect_unknown_intent(self):
+        status, data = self.request("/api/collect", {"intents": ["rm-rf"]})
+        self.assertEqual(status, 400)
+        self.assertIn("不支持的采集意图", data["error"])
+
+    def test_collect_missing_inventory(self):
+        self.settings.inventory_path = self.tmp / "absent.json"
+        try:
+            status, data = self.request("/api/collect", {})
+        finally:
+            self.settings.inventory_path = self.inventory
+        self.assertEqual(status, 400)
+        self.assertIn("设备清单", data["error"])
+        # 错误信息不能把宿主机绝对路径回传给浏览器
+        self.assertNotIn(str(self.tmp), data["error"])

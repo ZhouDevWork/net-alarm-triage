@@ -10,3 +10,5 @@ build/
 dist/
 *.spec
 logs/
+config/devices*.json
+!config/devices.example.json

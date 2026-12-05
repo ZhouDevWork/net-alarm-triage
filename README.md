@@ -1,7 +1,12 @@
-# 网络告警多 Agent 排查流水线（Python 标准库实现）
+# 网络告警多 Agent 排查流水线（Python 标准库实现）**v26.1**
 
-把四段提示词（调度路由 / 根因推理 / 报告摘要 / 命令安全校验）落成**可离线运行、只读**的 Python 程序。
-不连接设备、不执行命令、不写任何配置；采集动作由外部执行器按 `router.json` 的 `tool_calls` 完成后回灌。
+把四段提示词（调度路由 / 根因推理 / 报告摘要 / 命令安全校验）落成**只读**的 Python 程序。
+
+- 默认离线工作：不连接设备，采集回显由外部执行器按 `router.json` 的 `tool_calls` 完成后回灌；
+- v26.1 起可选**只读采集**：按本地清单 SSH 登录设备，只执行命令目录里的 `display`/`show`，采完即断开；
+- 任何模式下都不写设备配置、不保存配置、不执行重启/删除/ACL 变更；模型只能补充措辞与根因猜想，不能改变放行结论。
+
+版本历史见 [CHANGELOG.md](CHANGELOG.md)；第一次上手请照着 [演示-连接设备与使用.md](演示-连接设备与使用.md) 走一遍。
 
 ## 目录结构
 
@@ -16,6 +21,7 @@ net-alarm-triage/
 ├── nat/                    # 业务模块，详见 nat/README.md
 │   ├── models.py           # 告警与元数据解析、字段归一化、时间/接口/IP 抽取
 │   ├── rules.py            # 规则加载与故障类型/分类/因果/意图查询
+│   ├── collect.py          # v26.1：按清单 SSH 采集只读回显（paramiko，仅采集时导入）
 │   ├── safecheck.py        # 命令安全校验（默认拒绝 + 首词白名单 + 注入拦截）
 │   ├── evidence.py         # 采集回显解析，只摘取事实、不补全
 │   ├── router.py           # Agent1：过滤、分组、信息充足度、tool_calls
@@ -30,9 +36,11 @@ net-alarm-triage/
 │   ├── prompts.py          # 四个 Agent 的系统提示词与不可信数据包裹
 │   ├── agents/             # 四个 Agent 的实现，详见 nat/agents/README.md
 │   └── web/                # WebUI 服务，详见 nat/web/README.md（前端在 web/static/）
-├── config/                 # rules / commands / models，详见 config/README.md
+├── CHANGELOG.md            # 版本更新记录（页面「版本历史」直接读取）
+├── 演示-连接设备与使用.md   # 演示稿：离线样例 / 真实设备采集两条路径
+├── config/                 # rules / commands / models / devices 清单，详见 config/README.md
 ├── samples/                # 样例数据（5 条告警 + 回显），详见 samples/README.md
-├── tests/                  # unittest（152 项，全离线），详见 tests/README.md
+├── tests/                  # unittest（169 项，全离线），详见 tests/README.md
 ├── dist/                   # 打包产物（git 忽略）
 ├── logs/                   # 运行日志（git 忽略）
 └── out/                    # 样例运行产物（可删除重建）
@@ -47,7 +55,7 @@ cd "D:/Program Files (x86)/Agent/net-alarm-triage"
 "/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py selftest
 ```
 
-期望末行：`OK`（148 个用例通过，约 2s，全部离线）。
+期望末行：`OK`（169 个用例通过，约 3s，全部离线；采集用例用 FakeTransport，不触网）。
 
 Windows 双击或命令行启动（自动定位 `.venv`、`py -3`、`python`）：
 
@@ -212,6 +220,31 @@ NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek
   模型设置的脱敏落盘。
 
 
+## 只读设备采集（v26.1）
+
+两种入口，能力一致：
+
+```bash
+# 1) CLI：先复制清单示例，填好地址与账号
+cp config/devices.example.json config/devices.local.json
+# 密码也可以不写进文件，改用环境变量：NAT_DEV_CORE_SW_01_PASSWORD=xxx（设备名里的非字母数字会转成下划线）
+python run.py collect --devices Core-SW-01 --intents interface_status,device_health --out devices.json
+
+# 2) WebUI：顶部「设备采集」页，勾设备、勾意图，采集完成后自动填入分析页
+python run.py web
+```
+
+行为与边界：
+
+| 项目 | 说明 |
+| --- | --- |
+| 执行范围 | 只执行 `config/commands.json` 中该厂商、该意图下的命令；执行前逐条过静态白名单，含 `{interface}` 占位符的模板跳过（不猜默认接口） |
+| 登录方式 | SSH（默认 22 端口），`paramiko` 只在采集时导入；分析链路仍是纯标准库 |
+| 凭据 | 只从 `config/devices.local.json`（已 gitignore）或 `NAT_DEV_<设备名>_PASSWORD` 读取；接口与页面都只返回 `has_password: true/false`，不回传密码 |
+| 分页 | `--paging-off` 仅发送会话级命令（`screen-length 0 temporary` / `terminal length 0`），退出会话即失效，不写配置 |
+| 失败处理 | 单台设备异常只把该台标记 `failed`，不影响其它设备；任何一条命令不在白名单内，整台直接跳过并报错 |
+| 输出 | 与手工上传的 `device_output.json` 同构（`{"devices": {...}}`），可直接 `--devices` 使用或粘贴进页面 |
+
 ## 一键启动 exe（Windows）
 
 ```bat
@@ -275,6 +308,7 @@ docker compose up -d --build
 | 校验前归一化 | `safecheck.check()` 先做 NFKC（全角转半角）、折叠空白、去制表符再判定，`｜`/`＞` 等全角元字符同样拦截；换行仍交给控制字符规则拒绝，不会被拼成单条命令 |
 | 敏感只读命令 | `safecheck.classify()` 对 `display saved-configuration` / `current-configuration` / `local-user` 等标记 `sensitive`；报告中默认隐藏（`step.note` 说明原因），需 `allow_sensitive=True` 才展示 |
 | 日志证据对象化 | `evidence._parse_logbuffer` 从日志行抽取接口名写入 `Fact.key`；取不到对象时保留为“未关联具体接口”的通用证据，不按对象误排除；`state to up` 等恢复日志不算故障证据 |
+| 设备采集只读 | `collect.intent_commands` 只取命令目录内的模板，`collect.collect_device` 执行前逐条 `safecheck.check`，含 `{interface}` 的模板跳过；`paging_off` 只发会话级分页命令；采集结束立即 `close()`，不存在配置写入路径 |
 | 规则漏配显式报错 | `rules.load_rules()` 校验 risk/impact 覆盖全部 fault_types、causality 引用合法、windows 为正、impact 模板可格式化，缺项抛 `RulesError`（CLI 中文提示，退出码 2） |
 
 ## 已知边界与风险（务必人工确认）
@@ -285,7 +319,8 @@ docker compose up -d --build
 4. **时间窗与因果边是经验值**：`config/rules.json` 的 300s/60s 与约 40 条因果边需按现网调整；调整后跑 `selftest` 回归。
 5. **CPU 类单告警在 core/aggregation 角色上会被提升为「高」风险**（保守策略），若现网噪声大，改 `rules.json` 的 `risk` 或 `device_roles` 即可，不必改代码。
 6. 未提供 `business_map` 时报告明确写“业务/客户影响无法评估”，不会编造客户名。
-7. **模型侧是概率系统**：同一输入可能给出不同措辞；已用白名单字段、JSON 结构校验、证据原文子串校验把影响面压到“表述层”，但仍可能有遗漏。报告内命令不随模型变化（一律来自 `commands.json`），模型也无法把 `safe=false` 改成放行。每次调用都会产生网络请求与费用，告警量大时建议对 router/summarizer 先用规则版批量跑，仅对关注分组开模型。
+7. **采集依赖网络与账号权限**：`paramiko` 需能 SSH 到设备（默认 22 端口），账号至少需要只读权限；设备若限制源 IP、使用跳板或二次认证，采集会失败——此时仍可手工导出回显并上传，分析链路不受影响。清单文件含密码，务必保持 `config/devices*.json` 在 `.gitignore` 内，不要提交、不要随镜像分发。
+8. **模型侧是概率系统**：同一输入可能给出不同措辞；已用白名单字段、JSON 结构校验、证据原文子串校验把影响面压到“表述层”，但仍可能有遗漏。报告内命令不随模型变化（一律来自 `commands.json`），模型也无法把 `safe=false` 改成放行。每次调用都会产生网络请求与费用，告警量大时建议对 router/summarizer 先用规则版批量跑，仅对关注分组开模型。
 
 ## 扩展方式
 

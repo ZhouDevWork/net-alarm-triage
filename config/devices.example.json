@@ -1,0 +1,26 @@
+{
+  "_comment": "设备清单示例：复制为 config/devices.local.json 后填写真实信息（已被 .gitignore 忽略）。password 可以留空，改用环境变量 NAT_DEV_<设备名>_PASSWORD 提供；paging_off=true 时只发送会话级分页关闭命令，不写入配置。",
+  "devices": [
+    {
+      "name": "Core-SW-01",
+      "host": "192.0.2.10",
+      "port": 22,
+      "username": "netops",
+      "password": "REPLACE_ME",
+      "vendor": "huawei",
+      "protocol": "ssh",
+      "timeout_seconds": 20,
+      "paging_off": false
+    },
+    {
+      "name": "Agg-SW-02",
+      "host": "192.0.2.20",
+      "port": 22,
+      "username": "netops",
+      "password": "",
+      "vendor": "h3c",
+      "protocol": "ssh",
+      "paging_off": false
+    }
+  ]
+}

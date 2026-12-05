@@ -1,9 +1,9 @@
 """WebUI 的后端接口实现。
 
-全部接口都是“只读分析 + 本地配置”：
-- 不接收设备连接信息，不提供任何命令执行入口；
-- 上传内容只在本次请求内解析，不落盘；
-- 返回的错误信息经过包装，不暴露绝对路径与调用栈。
+接口分两类：
+- 只读分析（告警/命令/模型设置）：上传内容只在本次请求内解析，不落盘；
+- 设备采集（v26.1 起）：读取本地设备清单，SSH 执行**命令目录内的只读命令**后立即断开，
+  不保存、不修改任何设备配置；清单中的密码永不回传给前端。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import llm, orchestrator, safecheck, secrets
+from .. import __version__, collect, llm, orchestrator, safecheck, secrets
 from ..agents import safecheck_agent
 
 log = logging.getLogger("nat.web")
@@ -34,6 +34,8 @@ class Settings:
     commands_path: Path | None = None
     allow_llm: bool = True
     allow_sensitive: bool = False
+    inventory_path: Path | None = None
+    changelog_path: Path | None = None
 
 
 class ApiError(Exception):
@@ -284,3 +286,135 @@ def handle_sample(settings: Settings) -> dict[str, Any]:
         "meta": _read("meta.json"),
         "devices": _read("device_output.json"),
     }
+
+def _commands_config(settings: Settings):
+    """读命令目录；采集与报告共用同一份，保证只执行目录内只读命令。"""
+    from .. import pipeline
+
+    try:
+        return pipeline.load_commands(settings.commands_path)
+    except Exception as exc:  # noqa: BLE001 - 规则/命令目录错误统一转接口错误
+        raise ApiError(f"命令目录不可用：{exc}", 500) from exc
+
+
+# ---------- v26.1 设备采集与版本历史 ----------
+
+#: 默认采集意图（命令全部来自 config/commands.json，只读）
+DEFAULT_COLLECT_INTENTS = [
+    "interface_status",
+    "device_health",
+    "cpu_memory",
+    "memory_usage",
+    "logbuffer",
+]
+
+
+def _package_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _inventory_path(settings: Settings) -> Path:
+    return settings.inventory_path or (_package_root() / "config" / "devices.local.json")
+
+
+def _changelog_path(settings: Settings) -> Path:
+    return settings.changelog_path or (_package_root() / "CHANGELOG.md")
+
+
+def handle_version(settings: Settings) -> dict[str, Any]:
+    """GET /api/version：页面标题与页脚显示版本号。"""
+    return {"version": __version__, "title": "网络告警根因分析 Agent"}
+
+
+def _load_devices(settings: Settings) -> list:
+    """读设备清单；错误信息只给相对路径，不把绝对路径回传给浏览器。"""
+    path = _inventory_path(settings)
+    if not path.is_file():
+        raise ApiError(
+            "设备清单不存在：config/devices.local.json。请复制 config/devices.example.json 后填写"
+            "（该文件已被 .gitignore 忽略，不会进 git）"
+        )
+    try:
+        return collect.load_inventory(path)
+    except collect.CollectError as exc:
+        raise ApiError(str(exc).replace(str(path), path.name)) from exc
+
+
+def handle_inventory(settings: Settings) -> dict[str, Any]:
+    """GET /api/inventory：只返回可展示字段，密码/token 一律不出后端。"""
+    path = _inventory_path(settings)
+    devices = _load_devices(settings)
+    return {
+        "path": path.name,
+        "devices": [
+            {
+                "name": device.name,
+                "host": device.host,
+                "port": device.port,
+                "vendor": device.vendor or "huawei",
+                "protocol": device.protocol,
+                "has_password": bool(device.password),
+            }
+            for device in devices
+        ],
+        "intents": DEFAULT_COLLECT_INTENTS,
+    }
+
+
+def handle_collect(payload: Any, settings: Settings) -> dict[str, Any]:
+    """POST /api/collect：按清单 SSH 采集只读回显，返回可直接用于分析的 devices 结构。
+
+    请求体：{"devices": ["Core-SW-01"], "intents": ["interface_status"], "paging_off": false}
+    省略 devices 表示采全部；省略 intents 用默认三项。
+    """
+    body = _require_object(payload, "请求体")
+    names = body.get("devices") or []
+    if not isinstance(names, list) or any(not isinstance(item, str) for item in names):
+        raise ApiError("devices 必须是字符串数组")
+
+    intents = body.get("intents") or DEFAULT_COLLECT_INTENTS
+    if not isinstance(intents, list) or any(not isinstance(item, str) for item in intents):
+        raise ApiError("intents 必须是字符串数组")
+    unknown = [item for item in intents if item not in collect.SUPPORTED_INTENTS]
+    if unknown:
+        raise ApiError(f"不支持的采集意图：{', '.join(unknown)}")
+
+    devices = _load_devices(settings)
+
+    if names:
+        wanted = set(names)
+        devices = [device for device in devices if device.name in wanted]
+        if not devices:
+            raise ApiError("清单里没有匹配的设备")
+
+    if body.get("paging_off"):
+        for device in devices:
+            device.paging_off = True
+
+    try:
+        commands_cfg = _commands_config(settings)
+        devices_payload = collect.collect_devices(devices, intents, commands_cfg)
+    except collect.CollectError as exc:
+        raise ApiError(f"采集失败：{exc}") from exc
+
+    summary = [
+        {
+            "name": name,
+            "status": info["collection_status"],
+            "intents": len(info["intents"]),
+        }
+        for name, info in devices_payload["devices"].items()
+    ]
+    return {"devices": devices_payload, "summary": summary}
+
+
+def handle_changelog(settings: Settings) -> dict[str, Any]:
+    """GET /api/changelog：返回版本更新记录（纯文本，前端只渲染标题与列表）。"""
+    path = _changelog_path(settings)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ApiError(f"读取版本记录失败：{exc.__class__.__name__}", 500) from exc
+    except UnicodeDecodeError as exc:
+        raise ApiError("版本记录不是 UTF-8 编码", 500) from exc
+    return {"version": __version__, "text": text}

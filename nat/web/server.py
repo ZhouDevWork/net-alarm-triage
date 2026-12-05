@@ -1,8 +1,8 @@
-"""零依赖 Web 服务：只监听本机，提供静态页面与四个只读 JSON 接口。
+"""零依赖 Web 服务：只监听本机，提供静态页面与只读 JSON 接口（分析/校验/模型/采集/版本）。
 
 安全约束（与 README 一致）：
 - 默认只允许回环地址，避免把内网分析能力暴露到办公网；
-- 不提供任何“执行命令/连接设备/下载配置”的入口；
+- 采集接口只执行命令目录内的 display/show，不提供执行任意命令、下载配置的入口；
 - 请求体上限 5 MB，超限直接 413；
 - 静态文件按白名单目录解析，防止 ../ 穿越；
 - 所有异常转中文 JSON，不返回调用栈与绝对路径。
@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .. import __version__
 from . import handlers
 from .handlers import ApiError, Settings
 
@@ -93,7 +94,13 @@ def _handler_class(settings: Settings) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.OK, handlers.handle_models_get(settings))
                 elif path == "/api/sample":
                     self._send_json(HTTPStatus.OK, handlers.handle_sample(settings))
-                elif path in ("/api/analyze", "/api/check-command", "/api/selftest"):
+                elif path == "/api/version":
+                    self._send_json(HTTPStatus.OK, handlers.handle_version(settings))
+                elif path == "/api/inventory":
+                    self._send_json(HTTPStatus.OK, handlers.handle_inventory(settings))
+                elif path == "/api/changelog":
+                    self._send_json(HTTPStatus.OK, handlers.handle_changelog(settings))
+                elif path in ("/api/analyze", "/api/check-command", "/api/selftest", "/api/collect"):
                     # 这些接口只接受 POST：明确回 405，而不是含糊的 404
                     self._fail(HTTPStatus.METHOD_NOT_ALLOWED, "该接口只接受 POST 请求")
                 else:
@@ -111,6 +118,7 @@ def _handler_class(settings: Settings) -> type[BaseHTTPRequestHandler]:
                 "/api/check-command": handlers.handle_check_command,
                 "/api/models": handlers.handle_models_save,
                 "/api/selftest": lambda _payload, s: handlers.handle_selftest(s),
+                "/api/collect": handlers.handle_collect,
             }
             handler = routes.get(path)
             if handler is None:
@@ -156,7 +164,7 @@ def serve(host: str, port: int, settings: Settings) -> None:
     """阻塞运行；Ctrl+C 时优雅关闭。"""
     server = make_server(host, port, settings)
     actual_host, actual_port = server.server_address[:2]
-    print(f"网络告警根因分析 Agent 已启动：http://{actual_host}:{actual_port}")
+    print(f"网络告警根因分析 Agent v{__version__} 已启动：http://{actual_host}:{actual_port}")
     if actual_host in ("0.0.0.0", "::"):
         print("已放开监听（容器/受控环境）：请只通过 127.0.0.1 端口映射访问，按 Ctrl+C 停止。")
     else:

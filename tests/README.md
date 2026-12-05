@@ -10,7 +10,7 @@ python -m unittest tests.test_web -v   # 单个文件
 python -m unittest tests.test_analyzer.AnalyzerTest.test_root_and_derived -v
 ```
 
-期望末行 `OK`，当前 148 项。
+期望末行 `OK`，当前 169 项。
 
 ## 文件分工
 
@@ -28,6 +28,7 @@ python -m unittest tests.test_analyzer.AnalyzerTest.test_root_and_derived -v
 | `test_secrets.py` | Key 读取优先级、脱敏、坏文件容错 |
 | `test_agents.py` | 四 Agent 采用/拒绝/回退、静态闸门优先、审计不含 Key |
 | `test_cli.py` | CLI 退出码与中文错误提示（子进程真实调用） |
+| `test_collect.py` | 设备采集：清单解析、环境变量密码、只读拦截、接口模板跳过、失败隔离、分页命令 |
 | `test_web.py` | 真实起临时端口：状态码、安全头、脱敏落盘、路径穿越、超大请求 |
 
 ## 约定

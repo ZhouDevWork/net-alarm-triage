@@ -11,15 +11,17 @@
     <div class="brand">
       <span class="logo">NAT</span>
       <div>
-        <h1>网络告警根因分析 Agent</h1>
-        <p class="sub">只读分析 · 不连接设备 · 不执行命令</p>
+        <h1>网络告警根因分析 Agent <span class="ver" id="app-version">v26.1</span></h1>
+        <p class="sub">只读分析 · 只读采集 · 不修改设备配置 · 不保存配置</p>
       </div>
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="analyze" role="tab">故障分析</button>
+      <button class="tab" data-tab="collect" role="tab">设备采集</button>
       <button class="tab" data-tab="check" role="tab">命令校验</button>
       <button class="tab" data-tab="models" role="tab">模型设置</button>
       <button class="tab" data-tab="selftest" role="tab">自检</button>
+      <button class="tab" data-tab="changelog" role="tab">版本历史</button>
     </nav>
   </header>
 
@@ -87,6 +89,34 @@
       </div>
     </section>
 
+    <section id="panel-collect" class="panel">
+      <div class="card">
+        <h2>连接设备采集只读回显</h2>
+        <p class="hint">
+          设备清单来自本机 <code>config/devices.local.json</code>（由 <code>config/devices.example.json</code> 复制修改）。
+          只会执行命令目录中的 display/show 只读命令，采集完立即断开；密码不会显示在页面上。
+        </p>
+        <p class="hint" id="inventory-path"></p>
+        <table class="table" id="inventory-table">
+          <thead>
+            <tr><th>采集</th><th>设备</th><th>地址</th><th>厂商</th><th>密码</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <fieldset class="intent-box" id="intent-box">
+          <legend>采集意图</legend>
+        </fieldset>
+        <div class="actions">
+          <button id="btn-inventory-refresh" class="ghost">刷新清单</button>
+          <button id="btn-collect" class="primary">开始采集</button>
+          <label class="mini"><input type="checkbox" id="collect-paging-off"> 会话级关闭分页</label>
+          <label class="mini"><input type="checkbox" id="collect-to-analyze" checked> 采集后直接填入分析</label>
+          <span id="collect-status" class="status"></span>
+        </div>
+        <pre id="collect-result" class="code" hidden></pre>
+      </div>
+    </section>
+
     <section id="panel-check" class="panel">
       <div class="card">
         <h2>只读命令校验</h2>
@@ -148,10 +178,18 @@
         <pre id="selftest-result" class="code" hidden></pre>
       </div>
     </section>
+    <section id="panel-changelog" class="panel">
+      <div class="card">
+        <h2>版本更新记录</h2>
+        <p class="hint">当前版本 <span id="changelog-version">v26.1</span>；内容读取自仓库根目录的 <code>CHANGELOG.md</code>。</p>
+        <div id="changelog-body" class="changelog"></div>
+      </div>
+    </section>
   </main>
 
   <footer class="foot">
-    本工具只做只读分析，结论不能替代现场确认；所有命令执行前请人工复核。
+    本工具只做只读分析与只读采集，结论不能替代现场确认；所有命令执行前请人工复核。
+    <span class="foot-ver" id="foot-version">v26.1</span>
   </footer>
 
   <script src="/static/app.js"></script>

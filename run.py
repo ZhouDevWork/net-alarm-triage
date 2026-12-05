@@ -24,12 +24,14 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from nat import agent, analyzer, audit as audit_mod, llm, orchestrator, pipeline, safecheck, secrets, summarizer  # noqa: E402
+from nat import __version__, agent, analyzer, audit as audit_mod, collect as collector, llm, orchestrator, pipeline, safecheck, secrets, summarizer  # noqa: E402
 from nat.agents import safecheck_agent  # noqa: E402
+from nat.collect import CollectError  # noqa: E402
 from nat.models import InputError  # noqa: E402
 from nat.rules import RulesError  # noqa: E402
 
 DEFAULT_MODELS = PACKAGE_ROOT / "config" / "models.json"
+VERSION_TEXT = f"网络告警根因分析 Agent v{__version__}"
 DEFAULT_SECRETS = PACKAGE_ROOT / "config" / "secrets.local.json"
 
 
@@ -266,6 +268,37 @@ def cmd_web(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_collect(args: argparse.Namespace) -> int:
+    """连接设备执行只读命令，产出与手工上传同构的 device_output。"""
+    inventory_path = Path(args.inventory).expanduser() if args.inventory else collector.DEFAULT_INVENTORY
+    devices = collector.load_inventory(inventory_path)
+    if args.devices:
+        wanted = {name.strip() for name in args.devices.split(",") if name.strip()}
+        devices = [device for device in devices if device.name in wanted]
+        if not devices:
+            raise CollectError(f"清单里没有匹配的设备：{args.devices}")
+
+    intents = [item.strip() for item in (args.intents or "").split(",") if item.strip()]
+    if not intents:
+        intents = ["interface_status", "device_health", "cpu_memory", "memory_usage", "logbuffer"]
+
+    if args.paging_off:
+        for device in devices:
+            device.paging_off = True
+
+    commands_cfg = pipeline.load_commands(args.commands)
+    payload = collector.collect_devices(devices, intents, commands_cfg)
+    if args.out:
+        pipeline.dump_json(Path(args.out), payload)
+        print(f"已写入 {args.out}")
+    else:
+        _print_json(payload)
+
+    for name, info in payload["devices"].items():
+        print(f"[{info['collection_status']:6s}] {name} 意图 {len(info['intents'])} 个", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="nat", description="网络告警根因分析（只读）")
     parser.add_argument("--rules", help="规则文件路径，默认 config/rules.json")
@@ -276,6 +309,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-llm", dest="llm", action="store_false", help="关闭模型调用，纯规则模式")
     parser.add_argument("--no-prompt", action="store_true", help="缺少 API Key 时不交互询问")
     parser.add_argument("--allow-sensitive", action="store_true", help="允许在报告中输出敏感只读命令（需人工确认）")
+    parser.add_argument("--version", action="version", version=VERSION_TEXT)
     parser.set_defaults(llm=True, no_prompt=False, allow_sensitive=False, models=None, secrets=None)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -302,6 +336,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_agent.add_argument("--max-rounds", type=int, default=3)
     p_agent.add_argument("--out")
     p_agent.set_defaults(func=cmd_agent)
+
+    p_collect = sub.add_parser("collect", help="连接设备执行只读命令，生成 device_output")
+    p_collect.add_argument("--inventory", help="设备清单路径，默认 config/devices.local.json")
+    p_collect.add_argument("--devices", help="只采集这些设备（逗号分隔，默认全部）")
+    p_collect.add_argument("--intents", help="采集意图，逗号分隔，默认 interface_status,device_health,cpu_memory,memory_usage,logbuffer")
+    p_collect.add_argument("--paging-off", action="store_true", help="发送会话级分页关闭命令（不写入配置）")
+    p_collect.add_argument("--out", help="输出文件；不填则打印到标准输出")
+    p_collect.set_defaults(func=cmd_collect)
 
     p_check = sub.add_parser("check-cmd", help="校验单条命令是否只读安全")
     p_check.add_argument("command_pos", nargs="?", metavar="command", help="待校验命令（也可用 --command 传入）")
@@ -335,6 +377,9 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except InputError as exc:
         print(f"输入错误：{exc}", file=sys.stderr)
+        return 2
+    except CollectError as exc:
+        print(f"采集失败：{exc}", file=sys.stderr)
         return 2
     except RulesError as exc:
         # RulesError 继承 RuntimeError，不在此显式捕获会直接抛栈
