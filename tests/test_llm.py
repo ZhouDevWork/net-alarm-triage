@@ -12,6 +12,7 @@ from nat.llm import (
     extract_json,
     load_registry,
 )
+from tests import fixture_registry
 
 
 class FakeTransport:
@@ -37,11 +38,20 @@ def _reply(text: str) -> dict:
 
 
 class LLMRegistryTest(unittest.TestCase):
-    def test_default_registry_roles(self) -> None:
+    def test_default_registry_is_closed(self) -> None:
+        # 真实配置的端点/模型/角色绑定都会变，这里只校验"能加载且引用闭合"
         registry = load_registry()
         self.assertIn("deepseek", registry.providers)
-        self.assertEqual(registry.chain("analyzer"), ["deepseek", "qwen"])
+        for role in ("router", "analyzer", "summarizer", "safecheck"):
+            chain = registry.chain(role)
+            self.assertTrue(chain, f"{role} 没有可用 provider")
+            for name in chain:
+                self.assertIn(name, registry.providers)
+
+    def test_chain_order_is_primary_then_fallback(self) -> None:
+        registry = fixture_registry()
         self.assertEqual(registry.chain("router"), ["qwen", "deepseek"])
+        self.assertEqual(registry.chain("analyzer"), ["deepseek", "qwen"])
 
     def test_unknown_role_rejected(self) -> None:
         registry = load_registry()
@@ -67,7 +77,7 @@ class ExtractJsonTest(unittest.TestCase):
 
 class LLMClientTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.registry = load_registry()
+        self.registry = fixture_registry()
         self.audit = AuditLog()
 
     def _client(self, behaviour: dict[str, list[object]], keys: dict[str, str] | None = None) -> LLMClient:

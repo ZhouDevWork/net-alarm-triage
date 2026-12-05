@@ -11,8 +11,9 @@ from nat import orchestrator, pipeline
 from nat.agents import analyzer_agent, router_agent, safecheck_agent, summarizer_agent
 from nat.agents.base import Outcome
 from nat.audit import AuditLog
-from nat.llm import LLMClient, load_registry
+from nat.llm import LLMClient
 from nat.summarizer import push_message as rule_push_message
+from tests import fixture_registry
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "samples"
@@ -46,7 +47,7 @@ def _load(name: str) -> object:
 
 def _client(behaviour: dict[str, list[object]], keys: dict[str, str] | None = None, audit: AuditLog | None = None) -> LLMClient:
     keys = keys if keys is not None else {"deepseek": "sk-deep", "qwen": "sk-qwen", "kimi": "sk-kimi"}
-    return LLMClient(load_registry(), keys, transport=FakeTransport(behaviour), audit=audit)
+    return LLMClient(fixture_registry(), keys, transport=FakeTransport(behaviour), audit=audit)
 
 
 ROUTER_JSON = json.dumps({
