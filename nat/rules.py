@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +15,10 @@ from typing import Any, Iterable
 
 CATEGORIES = ("链路", "资源", "路由", "安全", "其他")
 
+# 默认路径基于包位置；打包成 exe 后可用环境变量指向 exe 同级目录
 DEFAULT_RULES_PATH = Path(__file__).resolve().parent.parent / "config" / "rules.json"
+RULES_ENV = "NAT_RULES_PATH"
+COMMANDS_ENV = "NAT_COMMANDS_PATH"
 
 
 class RulesError(RuntimeError):
@@ -201,7 +205,7 @@ def _validate_coverage(
 
 
 def load_rules(path: str | Path | None = None) -> RuleSet:
-    target = Path(path) if path else DEFAULT_RULES_PATH
+    target = Path(path) if path else Path(os.environ.get(RULES_ENV) or DEFAULT_RULES_PATH)
     try:
         payload = json.loads(target.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
@@ -263,7 +267,9 @@ def load_rules(path: str | Path | None = None) -> RuleSet:
 
 
 def load_commands(path: str | Path | None = None) -> dict[str, Any]:
-    target = Path(path) if path else DEFAULT_RULES_PATH.parent / "commands.json"
+    target = Path(path) if path else Path(
+        os.environ.get(COMMANDS_ENV) or DEFAULT_RULES_PATH.parent / "commands.json"
+    )
     try:
         payload = json.loads(target.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:

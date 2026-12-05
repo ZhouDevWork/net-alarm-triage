@@ -237,6 +237,24 @@ class WebStartupGuardTest(unittest.TestCase):
                          rules=None, commands=None, llm=True, allow_sensitive=False)
         self.assertEqual(cli.cmd_web(args), 2)
 
+    def test_public_bind_requires_env(self):
+        """0.0.0.0 仅在 NAT_ALLOW_PUBLIC_BIND=1 时放行（容器场景）。"""
+        import os
+        from unittest.mock import patch
+
+        import run as cli
+
+        args = Namespace(host="0.0.0.0", port="65535", models=None, secrets=None,
+                         rules=None, commands=None, llm=True, allow_sensitive=False)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NAT_ALLOW_PUBLIC_BIND", None)
+            self.assertEqual(cli.cmd_web(args), 2)  # 默认拒绝
+        with patch.dict(os.environ, {"NAT_ALLOW_PUBLIC_BIND": "1"}, clear=False):
+            with patch("nat.web.serve", side_effect=SystemExit(0)) as serve:
+                with self.assertRaises(SystemExit):
+                    cli.cmd_web(args)
+                serve.assert_called_once()  # 已通过守卫并尝试监听
+
 
 if __name__ == "__main__":
     unittest.main()

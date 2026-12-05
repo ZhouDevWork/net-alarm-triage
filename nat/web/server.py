@@ -157,7 +157,10 @@ def serve(host: str, port: int, settings: Settings) -> None:
     server = make_server(host, port, settings)
     actual_host, actual_port = server.server_address[:2]
     print(f"网络告警根因分析 Agent 已启动：http://{actual_host}:{actual_port}")
-    print("仅监听本机；按 Ctrl+C 停止。页面不提供命令执行与设备连接入口。")
+    if actual_host in ("0.0.0.0", "::"):
+        print("已放开监听（容器/受控环境）：请只通过 127.0.0.1 端口映射访问，按 Ctrl+C 停止。")
+    else:
+        print("仅监听本机；按 Ctrl+C 停止。页面不提供命令执行与设备连接入口。")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

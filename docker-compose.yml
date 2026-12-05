@@ -1,0 +1,16 @@
+# 本机使用：docker compose up -d --build
+# 只把端口发布到 127.0.0.1，办公网其他机器无法直接访问。
+services:
+  nat-web:
+    build: .
+    image: nat-triage:latest
+    container_name: nat-triage
+    ports:
+      # 宿主机回环地址:容器端口；不要改成 "8765:8765"，否则会暴露到局域网
+      - "127.0.0.1:8765:8765"
+    environment:
+      NAT_PORT: "8765"
+    volumes:
+      # 规则、模型绑定与页面里保存的 Key 持久化到宿主机 config/
+      - ./config:/app/config
+    restart: unless-stopped

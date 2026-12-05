@@ -4,3 +4,9 @@ out*/
 config/secrets.local.json
 config/secrets*.json
 .venv/
+
+# 打包与运行产物
+build/
+dist/
+*.spec
+logs/

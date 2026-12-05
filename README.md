@@ -8,8 +8,12 @@
 ```
 net-alarm-triage/
 ├── run.py                  # CLI 入口：route / run / agent / check-cmd / llm-check / web / selftest
+├── launcher.py             # 一键启动器源码（双击 exe 背后的逻辑：起服务 + 开浏览器）
 ├── start.bat               # Windows 一键启动（自动定位 venv / py / python）
-├── nat/
+├── build_exe.bat           # 打包一键启动 exe（PyInstaller，仅构建期需要）
+├── Dockerfile              # 容器镜像（python:3.12-slim、非 root、零第三方运行时依赖）
+├── docker-compose.yml      # 本机容器启动（端口只发布到 127.0.0.1）
+├── nat/                    # 业务模块，详见 nat/README.md
 │   ├── models.py           # 告警与元数据解析、字段归一化、时间/接口/IP 抽取
 │   ├── rules.py            # 规则加载与故障类型/分类/因果/意图查询
 │   ├── safecheck.py        # 命令安全校验（默认拒绝 + 首词白名单 + 注入拦截）
@@ -24,14 +28,13 @@ net-alarm-triage/
 │   ├── secrets.py          # Key 读取（env > 本地文件）、脱敏、交互录入
 │   ├── audit.py            # 白名单审计（只记 provider/model/延迟，永不记 key）
 │   ├── prompts.py          # 四个 Agent 的系统提示词与不可信数据包裹
-│   ├── agents/             # 四个 Agent 的“规则基线 + 模型增强”实现
-│   └── web/                # 阶段三 WebUI：http.server 处理器 + 原生前端（static/）
-├── config/
-│   ├── rules.json          # 分类、故障类型、因果边、时间窗、影响与风险规则
-│   ├── commands.json       # 四厂商只读命令目录 + 说明
-│   └── models.json         # 模型注册表：provider 元信息 + 角色绑定（不含 key）
-├── samples/                # 5 条样例告警 + 元数据 + 设备回显 + 补采回显
-├── tests/                  # unittest（148 项）
+│   ├── agents/             # 四个 Agent 的实现，详见 nat/agents/README.md
+│   └── web/                # WebUI 服务，详见 nat/web/README.md（前端在 web/static/）
+├── config/                 # rules / commands / models，详见 config/README.md
+├── samples/                # 样例数据（5 条告警 + 回显），详见 samples/README.md
+├── tests/                  # unittest（149 项，全离线），详见 tests/README.md
+├── dist/                   # 打包产物（git 忽略）
+├── logs/                   # 运行日志（git 忽略）
 └── out/                    # 样例运行产物（可删除重建）
 ```
 
@@ -169,6 +172,41 @@ NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek
 - `--no-llm` 启动即纯规则模式；未配置 Key 时同样自动回退，页面显示"规则兜底"来源。
 - 冒烟验证：`run.py selftest` 中的 `tests/test_web.py` 会真实起临时端口，覆盖 200/400/404/405/413 与
   模型设置的脱敏落盘。
+
+
+## 一键启动 exe（Windows）
+
+```bat
+build_exe.bat
+```
+
+- 首次运行会 `pip install pyinstaller`（仅构建期依赖，运行期仍是纯标准库），产出
+  `dist\网络告警根因分析Agent.exe`（约 10MB，单文件）。
+- 把 exe 与 `config\`、`samples\` 放同一目录双击即可：自动启动服务并打开浏览器；
+  首次启动若同级没有 `config\`，会从内嵌默认配置复制一份。
+- **exe 内不含任何 Key**：构建时只打包 `rules.json` / `commands.json` / `models.json`，
+  密钥请在页面「模型设置」里填写，落在同级 `config\secrets.local.json`。
+- 端口默认 8765，可用环境变量 `NAT_PORT` 覆盖；日志在 `logs\YYYYMMDD.log`；
+  `NAT_NO_BROWSER=1` 可关闭自动开浏览器（无人值守/自测用）。
+- 已知风险：PyInstaller 单文件产物在部分杀软下会被误报，企业环境建议走 Docker 或源码运行；
+  把 exe 放到 `Program Files` 等受保护目录时，页面保存 Key 会失败——请放在用户可写目录。
+
+## 容器化（Docker）
+
+```bash
+docker build -t nat-triage:latest .
+docker run -d --name nat-triage -p 127.0.0.1:8765:8765 nat-triage:latest
+# 或（推荐，含 config 持久化与重启策略）：
+docker compose up -d --build
+```
+
+- 端口只发布到宿主机 `127.0.0.1`；镜像内以非 root（uid 10001）运行，基础镜像 `python:3.12-slim`，
+  运行期零第三方依赖。
+- 容器内必须监听 `0.0.0.0` 才能被端口映射访问，因此镜像设置 `NAT_ALLOW_PUBLIC_BIND=1`；
+  直接 `run.py web --host 0.0.0.0` 仍会被拒绝，必须显式设置该环境变量（默认安全）。
+- `docker-compose.yml` 把宿主机 `config/` 挂到 `/app/config`，页面保存的 Key 与角色绑定可持久化；
+  `config/secrets*.json` 同时被 `.gitignore` 与 `.dockerignore` 排除，不会进镜像/仓库。
+- 健康检查：容器每 30s 访问 `/api/models`；查看日志 `docker logs -f nat-triage`。
 
 ## 输入格式
 

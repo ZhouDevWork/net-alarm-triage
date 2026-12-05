@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -221,16 +222,22 @@ def cmd_selftest(_: argparse.Namespace) -> int:
 
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+# 容器内必须监听 0.0.0.0 才能被端口映射访问；仅当显式设置该环境变量时放开，
+# 并且文档要求只映射到宿主机 127.0.0.1（docker run -p 127.0.0.1:8765:8765）。
+PUBLIC_BIND_ENV = "NAT_ALLOW_PUBLIC_BIND"
 
 
 def cmd_web(args: argparse.Namespace) -> int:
-    """启动本机 WebUI：只允许回环地址，不提供任何命令执行入口。"""
+    """启动本机 WebUI：默认只允许回环地址，不提供任何命令执行入口。"""
     from nat import web  # 延迟导入：不用 WebUI 时不引入 http.server
 
-    if args.host not in LOOPBACK_HOSTS:
+    public_bind = os.environ.get(PUBLIC_BIND_ENV) == "1"
+    allowed = LOOPBACK_HOSTS | ({"0.0.0.0", "::"} if public_bind else set())
+    if args.host not in allowed:
+        hint = "" if public_bind else f"（容器场景需显式设置 {PUBLIC_BIND_ENV}=1）"
         print(
-            f"拒绝监听 {args.host}：本工具只允许本机回环地址（127.0.0.1 / localhost / ::1），"
-            "避免把告警与回显暴露到办公网。",
+            f"拒绝监听 {args.host}：本工具默认只允许本机回环地址"
+            f"（127.0.0.1 / localhost / ::1），避免把告警与回显暴露到办公网{hint}。",
             file=sys.stderr,
         )
         return 2
