@@ -150,6 +150,38 @@ class AnalyzerTest(unittest.TestCase):
         evidence = " ".join(analysis.hypotheses[0].evidence)
         self.assertNotIn("shutdown by admin", evidence)
 
+    def test_log_about_other_port_not_cited(self) -> None:
+        analysis = self._single_analysis(
+            "GE1/0/1",
+            {"logbuffer": (
+                "Dec  5 10:00:00 %%LINK-3-UPDOWN: GigabitEthernet1/0/1 changed state to down\n"
+                "Dec  5 10:00:03 %%LINK-3-UPDOWN: GigabitEthernet1/0/2 changed state to down"
+            )},
+            "Interface GE1/0/1 changed state to down",
+        )
+        evidence = " ".join(analysis.hypotheses[0].evidence)
+        self.assertIn("GigabitEthernet1/0/1 changed state to down", evidence)
+        self.assertNotIn("GigabitEthernet1/0/2", evidence)
+
+    def test_log_without_object_kept_with_note(self) -> None:
+        analysis = self._single_analysis(
+            "GE1/0/1",
+            {"logbuffer": "Dec  5 10:00:00 Interface changed state to down"},
+            "Interface GE1/0/1 changed state to down",
+        )
+        evidence = " ".join(analysis.hypotheses[0].evidence)
+        self.assertIn("changed state to down", evidence)
+        self.assertIn("未关联具体接口", evidence)
+
+    def test_recovery_log_is_not_cited(self) -> None:
+        analysis = self._single_analysis(
+            "GE1/0/1",
+            {"logbuffer": "Dec  5 10:00:09 %%LINK-3-UPDOWN: GigabitEthernet1/0/1 changed state to up"},
+            "Interface GE1/0/1 changed state to down",
+        )
+        evidence = " ".join(analysis.hypotheses[0].evidence)
+        self.assertNotIn("changed state to up", evidence)
+
     def test_impact_template_with_stray_braces_does_not_crash(self) -> None:
         self.assertEqual(_format_template("{objects} 中断", "GE1/0/1"), "GE1/0/1 中断")
         self.assertIn("GE1/0/1", _format_template("{objects} {unknown_key}", "GE1/0/1"))

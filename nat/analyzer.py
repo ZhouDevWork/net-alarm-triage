@@ -253,10 +253,17 @@ _LOG_HINTS_BY_TYPE = {
 _DEFAULT_LOG_HINTS = ("down", "updown", "中断")
 
 
+_LOG_RECOVERY = re.compile(r"\bto up\b|\blink up\b|\bstate to up\b", re.I)
+
+
 def _log_relevant(fault_type: str, lowered: str) -> bool:
-    """日志关键词命中后再做一次反向排除，避免把人为 shutdown 当故障证据。"""
+    """日志关键词命中后再做反向排除：人为 shutdown、链路恢复日志都不算故障证据。"""
     if fault_type in {"link_down", "link_flap"}:
-        return "down" in lowered and "shutdown" not in lowered
+        return (
+            "down" in lowered
+            and "shutdown" not in lowered
+            and _LOG_RECOVERY.search(lowered) is None
+        )
     return True
 
 
@@ -286,10 +293,15 @@ def _evidence_for(
             if same_object(fact) and fact.value == "low":
                 texts.append(fact.cite())
         elif fact.kind == "log_event":
+            # 行内能提取到接口的，按接口过滤（排除其它端口的日志）；
+            # 提取不到的保留为“对象未知”的通用证据，并注明未关联接口。
+            if fact.key and not same_object(fact):
+                continue
             hints = _LOG_HINTS_BY_TYPE.get(fault_type, _DEFAULT_LOG_HINTS)
             lowered = fact.snippet.lower()
             if any(word in lowered for word in hints) and _log_relevant(fault_type, lowered):
-                texts.append(fact.cite())
+                text = fact.cite() if fact.key else fact.cite() + "（未关联具体接口）"
+                texts.append(text)
         elif fact.kind == "cpu" and fault_type in {"cpu_high", "route_adjacency_down", "route_flap", "storm"}:
             if int(fact.value) >= 80:
                 texts.append(fact.cite())

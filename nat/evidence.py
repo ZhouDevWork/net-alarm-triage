@@ -46,6 +46,16 @@ _OPTICAL_LABEL = re.compile(
 _OPTICAL_PAREN = re.compile(
     r"(?i)(?:rx|tx)\s*power\s*\(\s*dbm\s*\)\s*[:：]\s*(-?\d{1,2}(?:\.\d+)?)"
 )
+# 日志行内的接口对象（华为/思科/锐捷常见写法，含缩写与子接口）
+# 说明：前置否定环视避免把 XGE1/0/1 里的 GE1/0/1 再切一段出来。
+_LOG_IFACE = re.compile(
+    r"(?<![A-Za-z0-9-])"
+    r"(?P<name>(?:X?GigabitEthernet|Ten-GigabitEthernet|Ethernet|FastEthernet|Eth-Trunk"
+    r"|Port-Channel|Vlanif|LoopBack|Tunnel|XGE|GE|TE|FA|ETH|PO)"
+    r"\s?\d+(?:/\d+)*(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+
 _IFACE_TOKEN = re.compile(
     r"\b((?:X?GE|XGE|Gi(?:gabitEthernet)?|Eth(?:ernet)?|Ten-GigabitEthernet|"
     r"Eth-Trunk|Port-channel|Te|Fa)[\d/.:\-]+)",
@@ -234,12 +244,26 @@ def _parse_optical(device: str, intent: str, raw: str) -> list[Fact]:
     return facts
 
 
+def _iface_from_log(line: str) -> str:
+    """从日志行里提取接口对象；提取不到返回空串。
+
+    只做“摘取”，不做推断：宁可返回空串（调用方按“对象未关联”处理），
+    也不把时间戳、槽位号之类的数字误当成接口。
+    """
+    match = _LOG_IFACE.search(line)
+    if not match:
+        return ""
+    return match.group("name").replace(" ", "")
+
+
 def _parse_logbuffer(device: str, intent: str, raw: str) -> list[Fact]:
     facts: list[Fact] = []
     for line in raw.splitlines():
         lowered = line.lower()
         if any(hint in lowered for hint in _LOG_HINTS) and line.strip():
-            facts.append(Fact(device, "log_event", "", _snippet(line), intent, _snippet(line)))
+            facts.append(
+                Fact(device, "log_event", _iface_from_log(line), _snippet(line), intent, _snippet(line))
+            )
     return facts
 
 
