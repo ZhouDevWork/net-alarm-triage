@@ -25,6 +25,7 @@ if str(PACKAGE_ROOT) not in sys.path:
 
 from nat import agent, analyzer, pipeline, safecheck, summarizer  # noqa: E402
 from nat.models import InputError  # noqa: E402
+from nat.rules import RulesError  # noqa: E402
 
 
 def _force_utf8() -> None:
@@ -181,12 +182,30 @@ def main(argv: list[str] | None = None) -> int:
     except InputError as exc:
         print(f"输入错误：{exc}", file=sys.stderr)
         return 2
-    except (FileNotFoundError, ValueError) as exc:
+    except RulesError as exc:
+        # RulesError 继承 RuntimeError，不在此显式捕获会直接抛栈
+        print(f"规则/命令目录错误：{exc}", file=sys.stderr)
+        return 2
+    except UnicodeDecodeError as exc:
+        print(f"文件编码不是 UTF-8：{exc}", file=sys.stderr)
+        return 2
+    except FileNotFoundError as exc:
+        print(f"文件不存在：{exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"文件读写失败：{exc}", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        # 含 UnsafeCommand、json.JSONDecodeError 等
         print(f"处理失败：{exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         print("已中断", file=sys.stderr)
         return 130
+    except Exception as exc:  # noqa: BLE001 - CLI 兜底：日志留栈，终端只给中文提示
+        logging.getLogger("nat").exception("未预期异常")
+        print(f"内部错误（详情见日志）：{exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
