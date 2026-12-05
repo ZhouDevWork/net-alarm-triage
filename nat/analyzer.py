@@ -502,11 +502,26 @@ def _impact_lines(
     lines.append(f"涉及设备：{'、'.join(group.devices)}；涉及告警：{len(group.alarms)} 条。")
 
     business = meta.get("business_map") or {}
-    mapped = [f"{key} → {value}" for key, value in business.items() if key in group.devices or key in objects]
+    device_set = {device.upper() for device in group.devices}
+    object_set = {alarm.obj.upper() for alarm in group.alarms if alarm.obj}
+    if group.object_label:
+        object_set.add(group.object_label.upper())
+    mapped: list[str] = []
+    fuzzy: list[str] = []
+    for key, value in business.items():
+        upper_key = str(key).upper()
+        if upper_key in device_set or upper_key in object_set:
+            mapped.append(f"{key} → {value}")
+        elif any(upper_key in name for name in device_set | object_set):
+            fuzzy.append(f"{key} → {value}")
     if mapped:
         lines.append("业务映射：" + "；".join(mapped))
+    elif fuzzy:
+        lines.append("业务/客户影响无法评估：业务映射无精确匹配（子串命中仅作低可信参考）。")
     else:
         lines.append("业务/客户影响无法评估：缺失业务映射（meta.business_map），仅能判定网络对象范围。")
+    if fuzzy:
+        lines.append("（低可信）业务关键字仅部分匹配，需人工核对：" + "；".join(fuzzy))
 
     failed = [device for device in group.devices if bundle.status_of(device) == "failed"]
     if failed:

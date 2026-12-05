@@ -182,6 +182,21 @@ class AnalyzerTest(unittest.TestCase):
         evidence = " ".join(analysis.hypotheses[0].evidence)
         self.assertNotIn("changed state to up", evidence)
 
+    def test_business_mapping_requires_exact_match(self) -> None:
+        meta = dict(self.meta)
+        meta["business_map"] = {
+            "Core-SW-01": "核心业务",       # 精确命中设备名
+            "Core-SW": "模糊键",            # 仅子串命中，应降级为低可信
+        }
+        _, route_result = route(self.alarms, self.rules, meta=meta)
+        analyses = analyze_all(route_result, self.rules, self.bundle, meta, self.commands)
+        core = next(item for item in analyses if item.root_alarm.alarm_id == "alarm-001")
+        mapped_line = next(line for line in core.impact if line.startswith("业务映射："))
+        self.assertIn("Core-SW-01 → 核心业务", mapped_line)
+        self.assertNotIn("模糊键", mapped_line)
+        fuzzy_line = next(line for line in core.impact if line.startswith("（低可信）"))
+        self.assertIn("Core-SW → 模糊键", fuzzy_line)
+
     def test_sensitive_command_hidden_by_default(self) -> None:
         cfg = {
             "default_vendor": "huawei",
