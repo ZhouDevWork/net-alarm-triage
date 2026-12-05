@@ -23,7 +23,7 @@ net-alarm-triage/
 │   ├── rules.json          # 分类、故障类型、因果边、时间窗、影响与风险规则
 │   └── commands.json       # 四厂商只读命令目录 + 说明
 ├── samples/                # 5 条样例告警 + 元数据 + 设备回显 + 补采回显
-├── tests/                  # unittest（71 项）
+├── tests/                  # unittest（90 项）
 └── out/                    # 样例运行产物（可删除重建）
 ```
 
@@ -36,7 +36,7 @@ cd "D:/Program Files (x86)/Agent/net-alarm-triage"
 "/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py selftest
 ```
 
-期望末行：`OK`（71 个用例通过，约 0.1s）。
+期望末行：`OK`（90 个用例通过，约 0.2s）。
 
 Windows 双击或命令行启动（自动定位 `.venv`、`py -3`、`python`）：
 
@@ -112,11 +112,15 @@ start.bat check-cmd "display interface brief" --vendor huawei
 | 不编造对象/日志 | `evidence.py` 只摘取回显原文，每条 Fact 带 snippet；`collection_status != ok/partial` 一律不产出事实；接口名先归一化（`GE1/0/1` 与 `GigabitEthernet1/0/1` 视为同一对象），避免引用其它端口的回显 |
 | 独立告警不合并 | 分组两阶段：显式键（关联ID 直接采信；接口/IP 键需在 `group_seconds` 内；共享 IP 仅对链路/路由类且跨设备生效）+ 同设备同时间窗且存在因果边，否则保持独立 |
 | 命令标注厂商 | `commands.json` 提供 huawei/h3c/cisco/ruijie 命令与 `label`，报告按设备实际厂商渲染 |
+| 校验前归一化 | `safecheck.check()` 先做 NFKC（全角转半角）、折叠空白、去制表符再判定，`｜`/`＞` 等全角元字符同样拦截；换行仍交给控制字符规则拒绝，不会被拼成单条命令 |
+| 敏感只读命令 | `safecheck.classify()` 对 `display saved-configuration` / `current-configuration` / `local-user` 等标记 `sensitive`；报告中默认隐藏（`step.note` 说明原因），需 `allow_sensitive=True` 才展示 |
+| 日志证据对象化 | `evidence._parse_logbuffer` 从日志行抽取接口名写入 `Fact.key`；取不到对象时保留为“未关联具体接口”的通用证据，不按对象误排除；`state to up` 等恢复日志不算故障证据 |
+| 规则漏配显式报错 | `rules.load_rules()` 校验 risk/impact 覆盖全部 fault_types、causality 引用合法、windows 为正、impact 模板可格式化，缺项抛 `RulesError`（CLI 中文提示，退出码 2） |
 
 ## 已知边界与风险（务必人工确认）
 
 1. **命令语法随版本变化**：`commands.json` 中的命令为常见 VRP/Comware/IOS 语法，执行前需按设备版本核对；`display saved-configuration` 读配置属只读但可能含敏感信息，已按只读放行，是否允许由使用者决定。
-2. **安全校验是静态模式匹配**，不是完整语法分析：别名、函数调用、畸形缩进等可能绕过；`ping/tracert` 已明确拒绝（主动流量），如需连通性验证请走变更流程。
+2. **安全校验是静态模式匹配**，不是完整语法分析：别名、函数调用、畸形缩进、Unicode 同形字（如西里尔字母）仍可能绕过；全角字符与多余空白已做归一化，`ping/tracert` 已明确拒绝（主动流量），如需连通性验证请走变更流程。
 3. **不替代现场**：报告基于告警与回显推理，硬件、光路、对端状态必须现场或带外确认。
 4. **时间窗与因果边是经验值**：`config/rules.json` 的 300s/60s 与约 40 条因果边需按现网调整；调整后跑 `selftest` 回归。
 5. **CPU 类单告警在 core/aggregation 角色上会被提升为「高」风险**（保守策略），若现网噪声大，改 `rules.json` 的 `risk` 或 `device_roles` 即可，不必改代码。
