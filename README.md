@@ -30,7 +30,7 @@ net-alarm-triage/
 │   ├── commands.json       # 四厂商只读命令目录 + 说明
 │   └── models.json         # 模型注册表：provider 元信息 + 角色绑定（不含 key）
 ├── samples/                # 5 条样例告警 + 元数据 + 设备回显 + 补采回显
-├── tests/                  # unittest（127 项）
+├── tests/                  # unittest（129 项）
 └── out/                    # 样例运行产物（可删除重建）
 ```
 
@@ -43,7 +43,7 @@ cd "D:/Program Files (x86)/Agent/net-alarm-triage"
 "/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py selftest
 ```
 
-期望末行：`OK`（127 个用例通过，约 1s，全部离线）。
+期望末行：`OK`（129 个用例通过，约 1.5s，全部离线）。
 
 Windows 双击或命令行启动（自动定位 `.venv`、`py -3`、`python`）：
 
