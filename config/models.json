@@ -1,42 +1,43 @@
 {
-  "_comment": "模型注册表：只存 provider 元信息与角色绑定，禁止写入任何 api_key。密钥走环境变量 NAT_<PROVIDER>_API_KEY 或 config/secrets.local.json；base_url/model 也可用 NAT_<PROVIDER>_BASE_URL、NAT_<PROVIDER>_MODEL 临时覆盖（便于对接聚合网关）。",
+  "_comment": "模型注册表：只存 provider 元信息与角色绑定，禁止写入任何 api_key。密钥走环境变量 NAT_<PROVIDER>_API_KEY 或 config/secrets.local.json；base_url/model 可用 NAT_<PROVIDER>_BASE_URL、NAT_<PROVIDER>_MODEL 临时覆盖。默认三家统一走阿里云百炼【工作空间专属】OpenAI 兼容端点（同一把 sk-ws- 工作空间 Key 即可访问 deepseek / qwen / kimi 三个模型族）。角色默认取快的模型（deepseek-v4.1-flash）保证响应，qwen3.8-max 作为兜底/高质量档；provider 级 temperature 可选：kimi-k3.1-pro 只接受 0/1.0，故单独固定为 0 以保证输出稳定。",
   "defaults": {
-    "timeout_seconds": 25,
-    "retries": 1,
+    "timeout_seconds": 90,
+    "retries": 0,
     "temperature": 0.2
   },
   "providers": {
     "deepseek": {
       "label": "DeepSeek",
-      "base_url": "https://api.deepseek.com/v1",
-      "model": "deepseek-chat"
+      "base_url": "https://ws-rb4n4khb4769gvvz.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "model": "deepseek-v4.1-flash"
     },
     "qwen": {
       "label": "Qwen（通义千问）",
-      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-      "model": "qwen-plus"
+      "base_url": "https://ws-rb4n4khb4769gvvz.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "model": "qwen3.8-max-0902"
     },
     "kimi": {
       "label": "Kimi（Moonshot）",
-      "base_url": "https://api.moonshot.cn/v1",
-      "model": "moonshot-v1-8k"
+      "base_url": "https://ws-rb4n4khb4769gvvz.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "model": "kimi-k3.1-pro",
+      "temperature": 0
     }
   },
   "roles": {
     "router": {
-      "primary": "qwen",
-      "fallback": "deepseek"
+      "primary": "deepseek",
+      "fallback": "qwen"
     },
     "analyzer": {
       "primary": "deepseek",
       "fallback": "qwen"
     },
     "summarizer": {
-      "primary": "qwen",
-      "fallback": "kimi"
+      "primary": "kimi",
+      "fallback": "deepseek"
     },
     "safecheck": {
-      "primary": "qwen",
+      "primary": "deepseek",
       "fallback": "kimi"
     }
   }

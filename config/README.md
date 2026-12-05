@@ -30,9 +30,12 @@ python run.py route --alarms samples/alarms.json
 
 ## models.json
 
-- `providers`：`name → {label, base_url, model}`；Key 不放这里；
+- `providers`：`name → {label, base_url, model, temperature?}`；Key 不放这里；
+  `temperature` 可选，部分模型只接受特定值（如 `kimi-k3.1-pro` 仅 0/1.0），
+  按 provider 覆盖后，`nat/llm.py` 会用它替代全局默认值；设为 `null` 则不发送该字段。
 - `roles`：`router/analyzer/summarizer/safecheck → {primary, fallback}`；
-- `defaults`：`timeout_seconds`、`retries`、`temperature`。
+- `defaults`：`timeout_seconds`、`retries`、`temperature`。慢模型（如 `qwen3.8-max-0902`
+  单组分析 45–89s）需要把 `timeout_seconds` 放大，否则会超时降级。
 - 临时改指向（如统一走聚合网关）可用环境变量，不必改文件：
   `NAT_DEEPSEEK_BASE_URL`、`NAT_DEEPSEEK_MODEL`（qwen/kimi 同理，见 `nat/llm.py`）。
 

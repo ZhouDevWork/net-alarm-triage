@@ -105,14 +105,32 @@ start.bat check-cmd "display interface brief" --vendor huawei
 `nat/orchestrator.py` 把四个 Agent 串成一条链：路由 → 逐组根因推理 → 逐组简报 → 命令复检。
 每个角色先跑规则基线，再由模型增强；缺 Key、调用失败、输出不合规都自动回退规则版，主流程不中断。
 
-模型与角色绑定在 `config/models.json`（只存 `base_url`/`model`，**不存 Key**）：
+模型与角色绑定在 `config/models.json`（只存 `base_url`/`model`，**不存 Key**）。
+默认三家统一走阿里云百炼**工作空间专属**端点
+`https://ws-rb4n4khb4769gvvz.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，
+同一把 `sk-ws-` 工作空间 Key 即可访问 deepseek / qwen / kimi 三个模型族
+（公共端点 `https://dashscope.aliyuncs.com/compatible-mode/v1` 同样可用；直连各家官方接口则需各自 Key）：
 
-| 角色 | 主 | 备 | 模型能改什么 |
+| 角色 | 主（模型） | 备（模型） | 模型能改什么 |
 | --- | --- | --- | --- |
-| router | qwen | deepseek | 只改分组边界与组名；`tool_calls` 永远由规则生成 |
-| analyzer | deepseek | qwen | 只输出根因猜想 JSON；证据必须命中原回显片段，步骤/命令仍由规则渲染 |
-| summarizer | qwen | kimi | 简报 ≤6 行；设备名与告警 ID 必须属于本组 |
-| safecheck | qwen | kimi | `safe` 只由静态闸门决定，模型仅追加一句风险提示 |
+| router | deepseek（deepseek-v4.1-flash） | qwen（qwen3.8-max-0902） | 只改分组边界与组名；`tool_calls` 永远由规则生成 |
+| analyzer | deepseek（deepseek-v4.1-flash） | qwen（qwen3.8-max-0902） | 只输出根因猜想 JSON；证据必须命中原回显片段，步骤/命令仍由规则渲染 |
+| summarizer | kimi（kimi-k3.1-pro） | deepseek（deepseek-v4.1-flash） | 简报 ≤6 行；设备名与告警 ID 必须属于本组 |
+| safecheck | deepseek（deepseek-v4.1-flash） | kimi（kimi-k3.1-pro） | `safe` 只由静态闸门决定，模型仅追加一句风险提示 |
+
+三个模型（2026-12-05 实测，同一把工作空间 Key、同一端点）：
+
+| provider | 模型 | 单次探测延迟 | 端到端实测耗时 | 说明 |
+| --- | --- | --- | --- | --- |
+| deepseek | `deepseek-v4.1-flash` | ~0.6s | 路由 5.5s / 单组分析 3.7–7.1s | 快，默认承担路由与根因推理 |
+| qwen | `qwen3.8-max-0902` | ~2.3s | 单组分析 45–89s | 最强但慢，作为备选/高质量档 |
+| kimi | `kimi-k3.1-pro` | ~0.8s | 单组简报 19–20s | 只接受 `temperature` 0 或 1.0，配置里单独固定为 0 |
+
+两处易踩的坑，已在代码里处理：
+- `kimi-k3.1-pro` 拒绝 `temperature=0.2`（400 `Parameter 'temperature' is not supported`），
+  `ProviderConfig.temperature` 支持按 provider 覆盖；若仍收到含 temperature 的 400，会自动去掉该字段重试一次。
+- 推理类模型**必须先输出 `reasoning_content` 再输出 `content`**，请求里若带 `max_tokens` 容易被思考内容吃满而拿到空 `content`；
+  客户端不设置 `max_tokens`，避免"空内容"误判。
 
 Key 读取顺序：环境变量 `NAT_DEEPSEEK_API_KEY` / `NAT_QWEN_API_KEY` / `NAT_KIMI_API_KEY`
 > `config/secrets.local.json`（已被 `.gitignore` 忽略）> 交互询问（`--no-prompt` 可关闭询问）。
@@ -127,13 +145,15 @@ Key 读取顺序：环境变量 `NAT_DEEPSEEK_API_KEY` / `NAT_QWEN_API_KEY` / `N
   --devices samples/device_output.json --out out_llm
 ```
 
-联调结论（2026-12-05，本机）：提供的单一 Key 仅**通义千问**可用，DeepSeek / Kimi 官方接口均返回
-401；默认运行会看到 `deepseek 401 → 回退 qwen`（审计里有 `fallback_from`），属预期。三家 Key 都配好后无需改代码。
+连通性结论（2026-12-05，本机实测）：同一把 `sk-ws-` 工作空间 Key 走上述工作空间端点时，
+DeepSeek / Qwen / Kimi **三家全部连通**（`llm-check` 三行均 `[OK]`）；
+若把 `base_url` 改回各家官方域名，则只有对应厂商自己的 Key 能通过（DeepSeek / Moonshot 官方会 401）。
+这正是 `registry` 把 `base_url` 做成可配置项的原因——换端点不用改代码。
 
 可用环境变量临时改指向（例如统一走聚合网关），不必改仓库内配置：
 
 ```bash
-NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek-chat ...
+NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek-v4.1-flash ...
 ```
 
 降级与开关：`--no-llm` 纯规则模式；`--no-prompt` 缺 Key 时不提问；`--models` / `--secrets` 指定文件。

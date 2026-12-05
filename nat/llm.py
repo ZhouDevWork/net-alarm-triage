@@ -53,6 +53,10 @@ class ProviderConfig:
     label: str
     base_url: str
     model: str
+    # 某些模型对 temperature 取值有硬限制（如 kimi-k3.1-pro 只接受 0 或 1.0，
+    # 且不接受省略以外的中间值），因此允许按 provider 单独覆盖；
+    # 为 None 时表示不发送该字段，由服务端决定默认值。
+    temperature: float | None = None
 
     @property
     def endpoint(self) -> str:
@@ -128,11 +132,15 @@ def registry_from_payload(payload: dict[str, Any]) -> Registry:
             raise LLMError(f"provider {name} 的 base_url 非法：{base_url!r}")
         if not model:
             raise LLMError(f"provider {name} 缺少 model")
+        raw_temp = item.get("temperature")
+        if raw_temp is not None and not isinstance(raw_temp, (int, float)):
+            raise LLMError(f"provider {name} 的 temperature 必须是数字或 null")
         providers[name] = ProviderConfig(
             name=name,
             label=str(item.get("label", name)),
             base_url=base_url,
             model=model,
+            temperature=float(raw_temp) if raw_temp is not None else None,
         )
 
     roles: dict[str, RoleBinding] = {}
@@ -261,17 +269,19 @@ class LLMClient:
         api_key: str,
         system: str,
         user: str,
-        temperature: float,
+        temperature: float | None,
     ) -> str:
-        payload = {
+        payload: dict[str, Any] = {
             "model": provider.model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-            "temperature": temperature,
             "stream": False,
         }
+        # temperature 为 None 时不发送，避免部分模型（如 kimi-k3.1-pro）因取值受限直接 400
+        if temperature is not None:
+            payload["temperature"] = temperature
         body = self.transport(provider.endpoint, api_key, payload, self.registry.timeout)
         try:
             choice = (body.get("choices") or [])[0]
@@ -300,10 +310,12 @@ class LLMClient:
         payload = {
             "model": cfg.model,
             "messages": [{"role": "user", "content": "ping"}],
-            "temperature": 0,
             "max_tokens": 8,
             "stream": False,
         }
+        # 探针与真实调用保持一致：provider 显式配置了 temperature 才发送
+        if cfg.temperature is not None:
+            payload["temperature"] = cfg.temperature
         started = time.monotonic()
         try:
             body = self.transport(cfg.endpoint, api_key, payload, self.registry.timeout)
@@ -337,16 +349,27 @@ class LLMClient:
                 self._record(step=step, role=role, provider=name, model=provider.model,
                              attempt=0, rule_fallback=True, error="未配置 key", group_id=group_id)
                 continue
+            effective_temp = provider.temperature if provider.temperature is not None else temp
+            omit_temperature = False
             for attempt in range(1, self.registry.retries + 2):
                 started = time.monotonic()
                 try:
-                    text = self._invoke(provider, key, system, user, temp)
+                    text = self._invoke(
+                        provider, key, system, user,
+                        None if omit_temperature else effective_temp,
+                    )
                 except LLMError as exc:
                     elapsed = int((time.monotonic() - started) * 1000)
                     self._record(step=step, role=role, provider=name, model=provider.model,
                                  latency_ms=elapsed, fallback_from=fallback_from, attempt=attempt,
                                  error=exc.message[:120], group_id=group_id)
                     errors.append(f"{name}: {exc.message[:80]}")
+                    # 有些模型只接受特定 temperature（如 0/1.0），命中 400 时去掉该字段重试一次，
+                    # 比直接降级到备选模型更省时
+                    if (exc.status == 400 and "temperature" in exc.message.lower()
+                            and not omit_temperature and effective_temp is not None):
+                        omit_temperature = True
+                        continue
                     if exc.retryable and attempt <= self.registry.retries:
                         continue
                     break
