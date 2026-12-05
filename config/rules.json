@@ -1,0 +1,213 @@
+{
+  "version": "1.0",
+  "description": "调度路由与根因推理规则。关键字以 re: 开头按正则解析，其余按不区分大小写的子串匹配。",
+  "windows": {
+    "dedupe_seconds": 60,
+    "group_seconds": 300,
+    "causality_seconds": 300
+  },
+  "categories": [
+    {
+      "name": "安全",
+      "weight": 3,
+      "keywords": ["攻击", "attack", "扫描", "scan", "ddos", "欺骗", "暴力破解", "入侵", "病毒", "木马", "非法接入", "端口安全", "认证失败", "异常流量"]
+    },
+    {
+      "name": "路由",
+      "weight": 3,
+      "keywords": ["bgp", "ospf", "isis", "is-is", "邻居", "neighbor", "adjacency", "路由", "route", "vrrp", "lsa", "收敛", "peer"]
+    },
+    {
+      "name": "链路",
+      "weight": 2,
+      "keywords": ["接口", "端口", "链路", "光模块", "光功率", "收光", "link", "interface", "port", "丢包", "crc", "错包", "误码", "中断", "闪断", "风暴", "环路", "stp", "生成树", "协商"]
+    },
+    {
+      "name": "资源",
+      "weight": 2,
+      "keywords": ["cpu", "内存", "memory", "风扇", "fan", "电源", "power", "温度", "temperature", "磁盘", "会话数", "表项", "利用率", "过载", "负载"]
+    },
+    {
+      "name": "其他",
+      "weight": 1,
+      "keywords": []
+    }
+  ],
+  "fault_types": [
+    {
+      "name": "device_power",
+      "category": "资源",
+      "scope": "device",
+      "keywords": ["电源", "power supply", "re:power\\s+(?:fail|failure|off|absent)", "掉电", "断电", "psu"]
+    },
+    {
+      "name": "device_fan",
+      "category": "资源",
+      "scope": "device",
+      "keywords": ["风扇", "re:\\bfan\\b", "散热"]
+    },
+    {
+      "name": "device_temp",
+      "category": "资源",
+      "scope": "device",
+      "keywords": ["温度", "temperature", "过热", "overheat", "高温"]
+    },
+    {
+      "name": "device_reboot",
+      "category": "资源",
+      "scope": "device",
+      "keywords": ["重启", "reboot", "restart", "复位", "re:reload", "设备启动", "单板复位"]
+    },
+    {
+      "name": "security_attack",
+      "category": "安全",
+      "scope": "device",
+      "keywords": ["攻击", "attack", "扫描", "scan", "ddos", "arp欺骗", "arp 欺骗", "欺骗", "暴力破解", "入侵", "病毒", "木马", "非法接入", "端口安全", "认证失败", "异常流量"]
+    },
+    {
+      "name": "optical_fault",
+      "category": "链路",
+      "scope": "link",
+      "keywords": ["光模块", "光功率", "收光", "发光", "transceiver", "re:rx\\s*power", "re:tx\\s*power", "光衰", "光纤", "光路"]
+    },
+    {
+      "name": "link_down",
+      "category": "链路",
+      "scope": "link",
+      "keywords": ["re:接口[^\\n]{0,40}?down", "re:端口[^\\n]{0,40}?down", "re:link\\s*(?:is\\s*)?down", "re:interface[^\\n]{0,60}?\\bdown\\b", "链路中断", "链路 down", "物理链路", "接口中断", "连接中断", "端口关闭", "单通"]
+    },
+    {
+      "name": "link_flap",
+      "category": "链路",
+      "scope": "link",
+      "keywords": ["震荡", "flap", "re:up[-/ ]?down", "闪断", "频繁切换", "反复中断"]
+    },
+    {
+      "name": "crc_error",
+      "category": "链路",
+      "scope": "link",
+      "keywords": ["crc", "错包", "误码", "re:error[s]?\\s+(?:packet|counter)", "丢包", "packet loss", "冲突"]
+    },
+    {
+      "name": "storm",
+      "category": "链路",
+      "scope": "link",
+      "keywords": ["广播风暴", "broadcast storm", "环路", "re:\\bloop\\b", "风暴"]
+    },
+    {
+      "name": "route_adjacency_down",
+      "category": "路由",
+      "scope": "neighbor",
+      "keywords": ["bgp", "ospf", "isis", "邻居", "neighbor", "adjacency", "re:peer[^\\n]{0,20}?down", "路由协议", "会话中断"]
+    },
+    {
+      "name": "route_flap",
+      "category": "路由",
+      "scope": "neighbor",
+      "keywords": ["路由震荡", "邻居震荡", "route flap", "re:\\bflap", "路由抖动", "收敛"]
+    },
+    {
+      "name": "vrrp_switch",
+      "category": "路由",
+      "scope": "device",
+      "keywords": ["vrrp", "主备切换", "re:master[^\\n]{0,20}backup", "双机切换"]
+    },
+    {
+      "name": "cpu_high",
+      "category": "资源",
+      "scope": "device",
+      "keywords": ["cpu", "处理器", "re:cpu[^\\n]{0,30}(?:high|overload|utilization)", "过载"]
+    },
+    {
+      "name": "mem_high",
+      "category": "资源",
+      "scope": "device",
+      "keywords": ["内存", "memory", "re:mem[^\\n]{0,30}(?:high|utilization|exhaust)"]
+    },
+    {
+      "name": "device_unreachable",
+      "category": "资源",
+      "scope": "device",
+      "keywords": ["不可达", "unreachable", "设备离线", "脱管", "snmp超时", "re:ping[^\\n]{0,10}(?:fail|超时|不通)"]
+    },
+    {
+      "name": "unknown",
+      "category": "其他",
+      "scope": "unknown",
+      "keywords": []
+    }
+  ],
+  "causality": [
+    {"cause": "device_power", "effect": "device_reboot", "window": 120},
+    {"cause": "device_power", "effect": "link_down", "window": 120},
+    {"cause": "device_power", "effect": "route_adjacency_down", "window": 300},
+    {"cause": "device_power", "effect": "device_unreachable", "window": 60},
+    {"cause": "device_reboot", "effect": "link_down", "window": 300},
+    {"cause": "device_reboot", "effect": "link_flap", "window": 300},
+    {"cause": "device_reboot", "effect": "route_adjacency_down", "window": 300},
+    {"cause": "device_reboot", "effect": "vrrp_switch", "window": 300},
+    {"cause": "device_reboot", "effect": "device_unreachable", "window": 120},
+    {"cause": "device_fan", "effect": "device_temp", "window": 600},
+    {"cause": "device_temp", "effect": "device_reboot", "window": 600},
+    {"cause": "device_temp", "effect": "device_unreachable", "window": 600},
+    {"cause": "cpu_high", "effect": "route_adjacency_down", "window": 300},
+    {"cause": "cpu_high", "effect": "route_flap", "window": 300},
+    {"cause": "cpu_high", "effect": "link_flap", "window": 300},
+    {"cause": "cpu_high", "effect": "device_unreachable", "window": 300},
+    {"cause": "mem_high", "effect": "route_adjacency_down", "window": 300},
+    {"cause": "mem_high", "effect": "device_reboot", "window": 300},
+    {"cause": "mem_high", "effect": "device_unreachable", "window": 300},
+    {"cause": "optical_fault", "effect": "link_down", "window": 300},
+    {"cause": "optical_fault", "effect": "crc_error", "window": 600},
+    {"cause": "optical_fault", "effect": "link_flap", "window": 300},
+    {"cause": "link_down", "effect": "route_adjacency_down", "window": 300},
+    {"cause": "link_down", "effect": "vrrp_switch", "window": 300},
+    {"cause": "link_down", "effect": "device_unreachable", "window": 300},
+    {"cause": "link_down", "effect": "link_flap", "window": 600},
+    {"cause": "link_flap", "effect": "route_flap", "window": 300},
+    {"cause": "link_flap", "effect": "route_adjacency_down", "window": 300},
+    {"cause": "link_flap", "effect": "crc_error", "window": 600},
+    {"cause": "crc_error", "effect": "link_down", "window": 600},
+    {"cause": "crc_error", "effect": "link_flap", "window": 600},
+    {"cause": "storm", "effect": "cpu_high", "window": 300},
+    {"cause": "storm", "effect": "link_flap", "window": 300},
+    {"cause": "storm", "effect": "crc_error", "window": 300},
+    {"cause": "storm", "effect": "device_unreachable", "window": 300},
+    {"cause": "security_attack", "effect": "cpu_high", "window": 300},
+    {"cause": "security_attack", "effect": "mem_high", "window": 300},
+    {"cause": "security_attack", "effect": "device_unreachable", "window": 300},
+    {"cause": "route_flap", "effect": "route_adjacency_down", "window": 300}
+  ],
+  "intents_by_category": {
+    "链路": ["interface_status", "interface_detail", "optical", "logbuffer"],
+    "路由": ["protocol_neighbor", "routing_table", "logbuffer"],
+    "资源": ["cpu_memory", "memory_usage", "device_health", "logbuffer"],
+    "安全": ["session_table", "acl_hits", "logbuffer", "cpu_memory"],
+    "其他": ["logbuffer", "device_health"]
+  },
+  "risk": {
+    "紧急": ["device_power", "device_reboot", "device_fan", "device_temp", "security_attack"],
+    "高": ["link_down", "route_adjacency_down", "optical_fault", "storm", "cpu_high", "mem_high", "device_unreachable"],
+    "中": ["link_flap", "crc_error", "route_flap", "vrrp_switch", "unknown"],
+    "低": []
+  },
+  "impact": {
+    "link_down": "接口 {objects} 链路中断，该接口承载的转发流量丢失；对端设备与上层路由协议会连带告警。",
+    "link_flap": "接口 {objects} 反复中断/恢复，业务出现间歇性丢包与路由抖动。",
+    "optical_fault": "接口 {objects} 光层质量异常，可能演变为链路 down 或误码。",
+    "crc_error": "接口 {objects} 出现错包/CRC 计数增长，转发质量下降。",
+    "storm": "二层环路或广播风暴会占满链路带宽并抬升设备 CPU。",
+    "route_adjacency_down": "路由邻居中断，相关网段可能从转发表撤销，影响跨网段可达性。",
+    "route_flap": "路由反复震荡，导致转发路径不稳定与短暂丢包。",
+    "vrrp_switch": "VRRP 主备切换，网关角色转移，切换瞬间业务中断。",
+    "cpu_high": "设备 CPU 过载，协议报文与转发面可能出现丢包/超时。",
+    "mem_high": "设备内存不足，可能导致进程异常重启或表项申请失败。",
+    "device_power": "设备电源异常，存在整机掉电风险。",
+    "device_fan": "风扇故障，设备散热能力下降并可能触发过温保护。",
+    "device_temp": "设备温度越限，可能触发降频或自动重启。",
+    "device_reboot": "设备重启，重启期间所有接口与协议中断。",
+    "device_unreachable": "设备管理面不可达，无法确认转发面状态。",
+    "security_attack": "存在攻击/异常流量特征，可能影响设备资源与业务可用性。",
+    "unknown": "故障类型未识别，影响范围无法从现有告警判定。"
+  }
+}

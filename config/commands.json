@@ -1,0 +1,72 @@
+{
+  "version": "1.0",
+  "description": "只读排查命令目录。所有命令在输出前必须通过 safecheck，写操作命令即使被误加到这里也会被拦截。",
+  "default_vendor": "huawei",
+  "caveats": "命令语法随设备型号与软件版本存在差异，执行前需按现场版本核对；本工具不连接设备、不下发命令。",
+  "vendors": {
+    "huawei": {
+      "label": "华为 VRP",
+      "intents": {
+        "interface_status": ["display interface brief"],
+        "interface_detail": ["display interface {interface}"],
+        "optical": ["display transceiver interface {interface} verbose"],
+        "logbuffer": ["display logbuffer"],
+        "cpu_memory": ["display cpu-usage"],
+        "memory_usage": ["display memory-usage"],
+        "device_health": ["display device", "display version"],
+        "protocol_neighbor": ["display bgp peer", "display ospf peer"],
+        "routing_table": ["display ip routing-table"],
+        "session_table": ["display session table"],
+        "acl_hits": ["display acl all"]
+      }
+    },
+    "h3c": {
+      "label": "H3C Comware",
+      "intents": {
+        "interface_status": ["display interface brief"],
+        "interface_detail": ["display interface {interface}"],
+        "optical": ["display transceiver interface {interface} verbose"],
+        "logbuffer": ["display logbuffer"],
+        "cpu_memory": ["display cpu-usage"],
+        "memory_usage": ["display memory"],
+        "device_health": ["display device", "display version"],
+        "protocol_neighbor": ["display bgp peer", "display ospf peer"],
+        "routing_table": ["display ip routing-table"],
+        "session_table": ["display session table"],
+        "acl_hits": ["display acl all"]
+      }
+    },
+    "cisco": {
+      "label": "Cisco IOS/NX-OS",
+      "intents": {
+        "interface_status": ["show interfaces status"],
+        "interface_detail": ["show interfaces {interface}"],
+        "optical": ["show interfaces {interface} transceiver detail"],
+        "logbuffer": ["show logging"],
+        "cpu_memory": ["show processes cpu sorted"],
+        "memory_usage": ["show memory statistics"],
+        "device_health": ["show version", "show inventory"],
+        "protocol_neighbor": ["show ip bgp summary", "show ip ospf neighbor"],
+        "routing_table": ["show ip route"],
+        "session_table": ["show conn"],
+        "acl_hits": ["show access-lists"]
+      }
+    },
+    "ruijie": {
+      "label": "锐捷 RGOS",
+      "intents": {
+        "interface_status": ["show interfaces status"],
+        "interface_detail": ["show interfaces {interface}"],
+        "optical": ["show interfaces {interface} transceiver"],
+        "logbuffer": ["show logging"],
+        "cpu_memory": ["show cpu"],
+        "memory_usage": ["show memory"],
+        "device_health": ["show version", "show device"],
+        "protocol_neighbor": ["show bgp summary", "show ip ospf neighbor"],
+        "routing_table": ["show ip route"],
+        "session_table": ["show session table"],
+        "acl_hits": ["show acl"]
+      }
+    }
+  }
+}

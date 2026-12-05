@@ -1,0 +1,53 @@
+{
+  "alarms": [
+    {
+      "alarm_id": "alarm-001",
+      "device_name": "Core-SW-01",
+      "alarm_time": "2026-12-05 10:00:00",
+      "title": "接口物理状态Down",
+      "detail": "GE1/0/1 接口物理状态 Down，链路中断",
+      "severity": "critical",
+      "vendor": "huawei",
+      "object": "GE1/0/1",
+      "correlation_id": "INC-20261205-001"
+    },
+    {
+      "alarm_id": "alarm-002",
+      "device_name": "Core-SW-01",
+      "alarm_time": "2026-12-05 10:00:25",
+      "title": "OSPF邻居状态异常",
+      "detail": "OSPF neighbor 10.0.0.2 state Full -> Down",
+      "severity": "major",
+      "vendor": "huawei",
+      "object": "10.0.0.2"
+    },
+    {
+      "alarm_id": "alarm-003",
+      "device_name": "Agg-SW-02",
+      "alarm_time": "2026-12-05 10:02:00",
+      "title": "CPU利用率过高",
+      "detail": "CPU utilization 92% for 5 minutes",
+      "severity": "major",
+      "vendor": "h3c"
+    },
+    {
+      "alarm_id": "alarm-004",
+      "device_name": "Core-SW-01",
+      "alarm_time": "2026-12-05 09:00:00",
+      "title": "[测试]接口Down演练",
+      "detail": "演练测试告警，无需处理",
+      "severity": "minor",
+      "status": "cleared"
+    },
+    {
+      "alarm_id": "alarm-005",
+      "device_name": "Core-SW-01",
+      "alarm_time": "2026-12-05 10:00:20",
+      "title": "接口物理状态Down",
+      "detail": "GE1/0/1 接口物理状态 Down，链路中断",
+      "severity": "critical",
+      "vendor": "huawei",
+      "object": "GE1/0/1"
+    }
+  ]
+}

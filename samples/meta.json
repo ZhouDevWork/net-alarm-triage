@@ -1,0 +1,15 @@
+{
+  "device_roles": {
+    "Core-SW-01": "core",
+    "Agg-SW-02": "aggregation"
+  },
+  "business_map": {
+    "Core-SW-01": "园区核心互联（办公/生产 VLAN）",
+    "Agg-SW-02": "汇聚层接入（办公终端）"
+  },
+  "alarms": {
+    "alarm-001": {"vendor": "huawei"},
+    "alarm-002": {"vendor": "huawei"},
+    "alarm-003": {"vendor": "h3c"}
+  }
+}

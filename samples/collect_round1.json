@@ -1,0 +1,23 @@
+{
+  "devices": {
+    "Core-SW-01": {
+      "vendor": "huawei",
+      "collection_status": "ok",
+      "collected_at": "2026-12-05 10:02:00",
+      "intents": {
+        "routing_table": "Destination/Mask    Proto   Pre  Cost      NextHop         Interface\n10.0.0.0/24         OSPF    10   2         10.0.0.2        GE1/0/1\n0.0.0.0/0           Static  60   0         172.16.0.1      GE0/0/1"
+      }
+    },
+    "Agg-SW-02": {
+      "vendor": "h3c",
+      "collection_status": "ok",
+      "collected_at": "2026-12-05 10:02:10",
+      "intents": {
+        "cpu_memory": "CPU utilization: 92% in last 5 minutes",
+        "memory_usage": "Memory usage: 63%",
+        "device_health": "Fan 1 state: Normal\nPower 1 state: Normal",
+        "logbuffer": "Dec  5 10:00:12: %SYS-4-CPUHOG: CPU utilization reached 92%.\nDec  5 10:00:13: %SYS-4-MEM: Memory usage 63%."
+      }
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "devices": {
+    "Core-SW-01": {
+      "vendor": "huawei",
+      "collection_status": "ok",
+      "collected_at": "2026-12-05 10:05:00",
+      "intents": {
+        "interface_status": {
+          "status": "ok",
+          "raw": "PHY: Physical *down: administratively down\nInterface                  PHY     Protocol\nGE1/0/1                    down    down\nGE1/0/2                    up      up\n"
+        },
+        "interface_detail": {
+          "status": "ok",
+          "raw": "GigabitEthernet1/0/1 current state : DOWN\nLine protocol current state : DOWN\n"
+        },
+        "optical": {
+          "status": "ok",
+          "raw": "GE1/0/1 transceiver information:\nRx Power(dBm)                : -24.30\nTx Power(dBm)                : -2.10\n"
+        },
+        "logbuffer": {
+          "status": "ok",
+          "raw": "2026-12-05 10:00:01 %LINK-3-UPDOWN: Interface GigabitEthernet1/0/1, changed state to down\n2026-12-05 10:00:03 %OSPF-5-ADJCHG: Process 1, Nbr 10.0.0.2 on Vlanif100 from Full to Down\n"
+        },
+        "protocol_neighbor": {
+          "status": "ok",
+          "raw": "OSPF Process 1 with Router ID 10.0.0.1\n Neighbors\n 10.0.0.2        1         Down\n"
+        }
+      }
+    },
+    "Agg-SW-02": {
+      "vendor": "h3c",
+      "collection_status": "ok",
+      "collected_at": "2026-12-05 10:06:00",
+      "intents": {
+        "cpu_memory": {
+          "status": "ok",
+          "raw": "CPU utilization for five seconds: 92%/5%; one minute: 88%; five minutes: 85%\n"
+        },
+        "memory_usage": {
+          "status": "ok",
+          "raw": "Memory usage: 63%\n"
+        }
+      }
+    }
+  }
+}
