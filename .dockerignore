@@ -21,4 +21,5 @@ build/
 .vscode
 .idea
 *.md
+!CHANGELOG.md
 tests/
