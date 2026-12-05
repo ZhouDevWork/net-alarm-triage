@@ -103,6 +103,11 @@ def load_registry(path: str | Path | None = None) -> Registry:
     except (OSError, ValueError) as exc:
         raise LLMError(f"模型注册表无法解析：{exc}") from exc
 
+    return registry_from_payload(payload)
+
+
+def registry_from_payload(payload: dict[str, Any]) -> Registry:
+    """由已解析的 models.json 内容构建注册表（供 WebUI 保存前校验）。"""
     raw_providers = payload.get("providers")
     raw_roles = payload.get("roles")
     if not isinstance(raw_providers, dict) or not raw_providers:
@@ -137,7 +142,9 @@ def load_registry(path: str | Path | None = None) -> Registry:
         if not isinstance(item, dict):
             raise LLMError(f"角色 {role} 配置必须是对象")
         primary = str(item.get("primary", "")).strip()
-        fallback = str(item.get("fallback", "")).strip() or None
+        raw_fallback = item.get("fallback")
+        # 注意：不能直接 str(None)，否则 "None" 会被当成 provider 名
+        fallback = str(raw_fallback).strip() if raw_fallback else None
         if primary not in providers:
             raise LLMError(f"角色 {role} 的主模型 {primary!r} 未在 providers 中定义")
         if fallback is not None and fallback not in providers:

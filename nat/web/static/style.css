@@ -1,0 +1,204 @@
+:root {
+  --bg: #f4f6f9;
+  --card: #ffffff;
+  --ink: #1d2733;
+  --muted: #68758a;
+  --line: #dde3ec;
+  --brand: #1557b0;
+  --brand-weak: #e8f0fb;
+  --ok: #1f7a3f;
+  --ok-bg: #e6f5ec;
+  --bad: #b3261e;
+  --bad-bg: #fdecea;
+  --warn: #8a5a00;
+  --warn-bg: #fdf3e0;
+  --code: #f7f9fc;
+  --radius: 10px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 28px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+
+.brand { display: flex; gap: 14px; align-items: center; }
+
+.logo {
+  width: 42px; height: 42px;
+  display: grid; place-items: center;
+  border-radius: 12px;
+  background: var(--brand); color: #fff;
+  font-weight: 700; letter-spacing: .5px;
+}
+
+.brand h1 { margin: 0; font-size: 18px; }
+.brand .sub { margin: 0; color: var(--muted); font-size: 13px; }
+
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.tab:hover { background: var(--brand-weak); color: var(--brand); }
+.tab.active { background: var(--brand-weak); color: var(--brand); font-weight: 600; }
+
+main { max-width: 1180px; margin: 24px auto 48px; padding: 0 20px; }
+
+.panel { display: none; }
+.panel.active { display: block; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+  margin-bottom: 18px;
+}
+
+.card h2 { margin: 0 0 6px; font-size: 16px; }
+.card h3 { margin: 18px 0 8px; font-size: 14px; color: var(--muted); }
+
+.hint { color: var(--muted); font-size: 13px; margin: 4px 0 14px; }
+
+.upload-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.upload {
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--code);
+  cursor: pointer;
+}
+.upload span { font-size: 13px; color: var(--muted); }
+.upload em { font-style: normal; font-size: 12px; color: var(--brand); word-break: break-all; }
+.upload input[type="file"] { font-size: 12px; }
+
+.actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
+
+button {
+  font: inherit;
+  border-radius: 8px;
+  padding: 8px 16px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+}
+button:hover { border-color: var(--brand); color: var(--brand); }
+button:disabled { opacity: .55; cursor: progress; }
+button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+button.primary:hover { filter: brightness(1.06); color: #fff; }
+button.ghost { background: var(--brand-weak); border-color: transparent; color: var(--brand); }
+
+.status { font-size: 13px; color: var(--muted); }
+.status.ok { color: var(--ok); }
+.status.bad { color: var(--bad); }
+
+.kv {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 6px 14px;
+  margin: 8px 0 0;
+}
+.kv dt { color: var(--muted); font-size: 13px; }
+.kv dd { margin: 0; font-size: 14px; word-break: break-word; }
+
+.group-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.group-head h2 { margin: 0; }
+
+.tag {
+  display: inline-block;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.tag.ok-tag { background: var(--ok-bg); color: var(--ok); }
+
+.code {
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  overflow: auto;
+  max-height: 460px;
+  font: 12.5px/1.55 "Cascadia Mono", Consolas, "Courier New", monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+}
+.code.brief { max-height: 260px; }
+.ok-text { border-color: #bfe4cc; }
+.bad-text { border-color: #f1c4c0; color: var(--bad); }
+
+.inline-form { display: flex; gap: 10px; flex-wrap: wrap; }
+.inline-form input[type="text"] { flex: 1 1 420px; min-width: 240px; }
+
+input, select {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  min-width: 0;
+}
+input:focus, select:focus { outline: 2px solid var(--brand-weak); border-color: var(--brand); }
+
+.table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table th, .table td {
+  text-align: left;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.table th { color: var(--muted); font-weight: 600; font-size: 13px; }
+.table .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+.key-input { width: 100%; }
+.role-select { width: 100%; }
+
+.foot {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 0 20px 28px;
+}
+
+@media (max-width: 720px) {
+  .topbar { padding: 12px 16px; }
+  main { padding: 0 12px; }
+  .card { padding: 16px; }
+  .kv { grid-template-columns: 1fr; }
+}

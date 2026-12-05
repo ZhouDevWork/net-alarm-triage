@@ -7,7 +7,7 @@
 
 ```
 net-alarm-triage/
-├── run.py                  # CLI 入口：route / run / agent / check-cmd / llm-check / selftest
+├── run.py                  # CLI 入口：route / run / agent / check-cmd / llm-check / web / selftest
 ├── start.bat               # Windows 一键启动（自动定位 venv / py / python）
 ├── nat/
 │   ├── models.py           # 告警与元数据解析、字段归一化、时间/接口/IP 抽取
@@ -24,13 +24,14 @@ net-alarm-triage/
 │   ├── secrets.py          # Key 读取（env > 本地文件）、脱敏、交互录入
 │   ├── audit.py            # 白名单审计（只记 provider/model/延迟，永不记 key）
 │   ├── prompts.py          # 四个 Agent 的系统提示词与不可信数据包裹
-│   └── agents/             # 四个 Agent 的“规则基线 + 模型增强”实现
+│   ├── agents/             # 四个 Agent 的“规则基线 + 模型增强”实现
+│   └── web/                # 阶段三 WebUI：http.server 处理器 + 原生前端（static/）
 ├── config/
 │   ├── rules.json          # 分类、故障类型、因果边、时间窗、影响与风险规则
 │   ├── commands.json       # 四厂商只读命令目录 + 说明
 │   └── models.json         # 模型注册表：provider 元信息 + 角色绑定（不含 key）
 ├── samples/                # 5 条样例告警 + 元数据 + 设备回显 + 补采回显
-├── tests/                  # unittest（129 项）
+├── tests/                  # unittest（148 项）
 └── out/                    # 样例运行产物（可删除重建）
 ```
 
@@ -43,7 +44,7 @@ cd "D:/Program Files (x86)/Agent/net-alarm-triage"
 "/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py selftest
 ```
 
-期望末行：`OK`（129 个用例通过，约 1.5s，全部离线）。
+期望末行：`OK`（148 个用例通过，约 2s，全部离线）。
 
 Windows 双击或命令行启动（自动定位 `.venv`、`py -3`、`python`）：
 
@@ -146,6 +147,28 @@ NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek
 ```
 
 模型只做推理与表述：**最终根因、风险等级、命令集合与放行结论仍由规则引擎决定**，模型输出不能改变 `safe`。
+
+
+## 本机 WebUI（阶段三）
+
+零依赖：标准库 `http.server` + 原生 HTML/CSS/JS，只监听回环地址，不提供任何命令执行、
+设备连接、配置下载入口；页面与 CLI 共用同一套 `nat/` 模块，不存在两套逻辑。
+
+```bash
+"/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py web
+# 浏览器打开 http://127.0.0.1:8765
+```
+
+- `--port 8766` 换端口；`--host` 只接受 `127.0.0.1` / `localhost` / `::1`，其它地址直接拒绝启动
+  （避免把告警与设备回显暴露到办公网）。
+- 四个入口：**故障分析**（上传 alarms / meta / devices，或一键载入内置样例）、**命令校验**、
+  **模型设置**（脱敏展示 Key、保存 Key 到 `config/secrets.local.json`、调整角色主/备绑定）、**自检**。
+- 安全边界：请求体 ≤5MB、仅接受 `.json`、CSP `default-src 'self'`（无外链/内联脚本）、
+  静态文件路径穿越返回 404、错误统一中文且不暴露堆栈与绝对路径。
+- Key 保存走与 CLI 相同的 `nat/secrets.py`：文件已被 `.gitignore` 忽略，页面与响应只返回脱敏值。
+- `--no-llm` 启动即纯规则模式；未配置 Key 时同样自动回退，页面显示"规则兜底"来源。
+- 冒烟验证：`run.py selftest` 中的 `tests/test_web.py` 会真实起临时端口，覆盖 200/400/404/405/413 与
+  模型设置的脱敏落盘。
 
 ## 输入格式
 

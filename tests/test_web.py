@@ -1,0 +1,242 @@
+"""WebUI 测试：真实起一个临时端口服务，用 urllib 走 HTTP。
+
+覆盖：静态页与安全头、分析接口、命令校验、模型设置读写（脱敏）、
+非法输入、路径穿越、超大请求、非回环地址拒绝启动。
+所有测试离线运行（allow_llm=False 或 secrets 指向临时空文件）。
+"""
+
+import json
+import shutil
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from argparse import Namespace
+from pathlib import Path
+
+from nat.web import Settings, make_server
+from tests import ROOT
+
+
+class WebApiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix="nat-web-"))
+        cls.secrets_path = cls.tmp / "secrets.local.json"
+        # 复制一份注册表到临时目录：save_roles 用例不能改动仓库里的 config/models.json
+        cls.models_path = cls.tmp / "models.json"
+        shutil.copy(ROOT / "config" / "models.json", cls.models_path)
+        cls.settings = Settings(
+            models_path=cls.models_path,
+            secrets_path=cls.secrets_path,
+            allow_llm=False,  # 测试不触网
+        )
+        cls.server = make_server("127.0.0.1", 0, cls.settings)
+        cls.port = cls.server.server_address[1]
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    # ---- 辅助 ----
+    def request(self, path, payload=None, method=None, raw_body=None, headers=None):
+        data = None
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+        if raw_body is not None:
+            data = raw_body
+        req = urllib.request.Request(self.base + path, data=data,
+                                     method=method or ("POST" if data is not None else "GET"))
+        for key, value in (headers or {}).items():
+            req.add_header(key, value)
+        if payload is not None:
+            req.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, resp.read(), dict(resp.headers)
+
+    def api_error(self, path, payload):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request(path, payload)
+        body = json.loads(ctx.exception.read().decode("utf-8"))
+        return ctx.exception.code, body.get("error", "")
+
+    # ---- 静态页 ----
+    def test_index_and_security_headers(self):
+        status, body, headers = self.request("/")
+        text = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("网络告警根因分析 Agent", text)
+        self.assertIn("故障分析", text)
+        self.assertIn("/static/app.js", text)
+        self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
+        self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+
+    def test_static_assets_available(self):
+        for name in ("app.js", "style.css"):
+            status, body, _ = self.request(f"/static/{name}")
+            self.assertEqual(status, 200)
+            self.assertTrue(body)
+
+    def test_static_traversal_rejected(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("/static/../run.py")
+        self.assertEqual(ctx.exception.code, 404)
+
+    # ---- 分析 ----
+    def test_analyze_sample(self):
+        alarms = json.loads((ROOT / "samples" / "alarms.json").read_text(encoding="utf-8"))
+        status, body, _ = self.request("/api/analyze", {"alarms": alarms})
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertEqual(data["status"], "need_collect")  # 未提供采集回显
+        self.assertEqual(len(data["groups"]), 2)
+        for group in data["groups"]:
+            self.assertTrue(group["brief"])
+            self.assertIn("# 故障分析报告", group["report"])
+            self.assertIn("## 根因推测", group["report"])
+        self.assertEqual(data["models"]["route"], "规则引擎")
+        self.assertIn("dropped", data["audit"])
+
+    def test_analyze_accepts_wrapped_object(self):
+        raw = json.loads((ROOT / "samples" / "alarms.json").read_text(encoding="utf-8"))
+        alarms = raw["alarms"] if isinstance(raw, dict) else raw
+        status, body, _ = self.request("/api/analyze", {"alarms": {"alarms": alarms}})
+        self.assertEqual(status, 200)
+
+    def test_analyze_rejects_bad_payload(self):
+        code, message = self.api_error("/api/analyze", {"alarms": "not-a-list"})
+        self.assertEqual(code, 400)
+        self.assertIn("alarms", message)
+
+    def test_sample_endpoint(self):
+        status, body, _ = self.request("/api/sample")
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertIn("alarms", data)
+        self.assertTrue(data["alarms"])
+
+    # ---- 命令校验 ----
+    def test_check_command_safe_and_unsafe(self):
+        _, body, _ = self.request("/api/check-command", {"command": "display version"})
+        safe = json.loads(body.decode("utf-8"))
+        self.assertTrue(safe["safe"])
+        self.assertFalse(safe["model_note"])
+
+        _, body, _ = self.request("/api/check-command", {"command": "system-view"})
+        unsafe = json.loads(body.decode("utf-8"))
+        self.assertFalse(unsafe["safe"])
+        self.assertIn("拒绝执行", unsafe["reason"])
+
+    def test_check_command_rejects_empty(self):
+        code, _ = self.api_error("/api/check-command", {"command": "  "})
+        self.assertEqual(code, 400)
+
+    # ---- 模型设置 ----
+    def test_models_get_masked(self):
+        status, body, _ = self.request("/api/models")
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        names = {p["name"] for p in data["providers"]}
+        self.assertEqual(names, {"deepseek", "qwen", "kimi"})
+        for provider in data["providers"]:
+            self.assertNotIn("api_key", provider)  # 绝不回显明文
+            self.assertIn("masked_key", provider)
+        self.assertEqual(set(data["roles"]), {"router", "analyzer", "summarizer", "safecheck"})
+
+    def test_save_keys_masked_and_persisted(self):
+        new_key = "sk-unit-test-1234567890"
+        status, body, _ = self.request(
+            "/api/models", {"action": "save_keys", "keys": {"qwen": new_key}}
+        )
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertTrue(data["saved"])
+        self.assertNotIn(new_key, body.decode("utf-8"))
+        self.assertIn("sk-u****90", data["masked"]["qwen"])
+        # 落盘后再次读取仍是脱敏值
+        _, body2, _ = self.request("/api/models")
+        again = json.loads(body2.decode("utf-8"))
+        assert "api_key" not in body2.decode("utf-8")
+        qwen = next(p for p in again["providers"] if p["name"] == "qwen")
+        self.assertTrue(qwen["has_key"])
+
+    def test_save_keys_rejects_unknown_provider(self):
+        code, message = self.api_error("/api/models", {"action": "save_keys", "keys": {"nope": "x"}})
+        self.assertEqual(code, 400)
+        self.assertIn("nope", message)
+
+    def test_save_roles_validates(self):
+        roles = {
+            "router": {"primary": "qwen", "fallback": None},
+            "analyzer": {"primary": "deepseek", "fallback": None},
+            "summarizer": {"primary": "kimi", "fallback": None},
+            "safecheck": {"primary": "qwen"},
+        }
+        status, body, _ = self.request("/api/models", {"action": "save_roles", "roles": roles})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body.decode("utf-8"))["saved"])
+
+        bad = {"router": {"primary": "not-exist"}}
+        code, _ = self.api_error("/api/models", {"action": "save_roles", "roles": bad})
+        self.assertEqual(code, 400)
+
+    # ---- 异常与防护 ----
+    def test_get_on_analyze_rejected(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("/api/analyze")
+        self.assertEqual(ctx.exception.code, 405)
+
+    def test_bad_json_body_raw(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("/api/analyze", raw_body=b"{not json",
+                         headers={"Content-Type": "application/json"})
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_oversized_body(self):
+        big = b'{"alarms": ["' + b"a" * (5 * 1024 * 1024 + 16) + b'"]}'
+        failed = False
+        try:
+            self.request("/api/analyze", raw_body=big,
+                         headers={"Content-Type": "application/json"})
+        except urllib.error.HTTPError as exc:
+            failed = exc.code == 413
+        except (ConnectionError, OSError):
+            failed = True  # 服务端提前关闭连接，同样视为拒绝
+        self.assertTrue(failed)
+        # 服务仍然健康
+        status, _, _ = self.request("/api/models")
+        self.assertEqual(status, 200)
+
+    def test_unknown_api_404(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.request("/api/nope")
+        self.assertEqual(ctx.exception.code, 404)
+
+
+class WebStartupGuardTest(unittest.TestCase):
+    def test_non_loopback_host_refused(self):
+        import run as cli
+
+        args = Namespace(host="0.0.0.0", port="8765", models=None, secrets=None,
+                         rules=None, commands=None, llm=True, allow_sensitive=False)
+        # 不真正起服务：非法 host 在构造 Settings 之前就返回
+        self.assertEqual(cli.cmd_web(args), 2)
+
+    def test_bad_port_refused(self):
+        import run as cli
+
+        args = Namespace(host="127.0.0.1", port="abc", models=None, secrets=None,
+                         rules=None, commands=None, llm=True, allow_sensitive=False)
+        self.assertEqual(cli.cmd_web(args), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

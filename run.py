@@ -220,6 +220,45 @@ def cmd_selftest(_: argparse.Namespace) -> int:
     return 0 if result.wasSuccessful() else 1
 
 
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def cmd_web(args: argparse.Namespace) -> int:
+    """启动本机 WebUI：只允许回环地址，不提供任何命令执行入口。"""
+    from nat import web  # 延迟导入：不用 WebUI 时不引入 http.server
+
+    if args.host not in LOOPBACK_HOSTS:
+        print(
+            f"拒绝监听 {args.host}：本工具只允许本机回环地址（127.0.0.1 / localhost / ::1），"
+            "避免把告警与回显暴露到办公网。",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        port = int(args.port)
+    except ValueError:
+        print(f"端口不合法：{args.port}", file=sys.stderr)
+        return 2
+    if not 0 < port < 65536:
+        print(f"端口超出范围：{port}", file=sys.stderr)
+        return 2
+
+    settings = web.Settings(
+        models_path=Path(args.models or DEFAULT_MODELS),
+        secrets_path=_secrets_path(args),
+        rules_path=Path(args.rules) if args.rules else None,
+        commands_path=Path(args.commands) if args.commands else None,
+        allow_llm=getattr(args, "llm", True),
+        allow_sensitive=getattr(args, "allow_sensitive", False),
+    )
+    try:
+        web.serve(args.host, port, settings)
+    except OSError as exc:
+        print(f"启动失败（端口可能被占用）：{exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="nat", description="网络告警根因分析（只读）")
     parser.add_argument("--rules", help="规则文件路径，默认 config/rules.json")
@@ -268,6 +307,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_llm = sub.add_parser("llm-check", help="逐家探测模型连通性与密钥有效性（只发最小请求）")
     p_llm.set_defaults(func=cmd_llm_check)
+
+    p_web = sub.add_parser("web", help="启动本机只读 WebUI（默认 http://127.0.0.1:8765）")
+    p_web.add_argument("--host", default="127.0.0.1", help="只允许回环地址")
+    p_web.add_argument("--port", default="8765", help="监听端口，默认 8765")
+    p_web.set_defaults(func=cmd_web)
     return parser
 
 

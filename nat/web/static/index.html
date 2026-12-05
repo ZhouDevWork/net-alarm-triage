@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>网络告警根因分析 Agent</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">NAT</span>
+      <div>
+        <h1>网络告警根因分析 Agent</h1>
+        <p class="sub">只读分析 · 不连接设备 · 不执行命令</p>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="analyze" role="tab">故障分析</button>
+      <button class="tab" data-tab="check" role="tab">命令校验</button>
+      <button class="tab" data-tab="models" role="tab">模型设置</button>
+      <button class="tab" data-tab="selftest" role="tab">自检</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="panel-analyze" class="panel active">
+      <div class="card">
+        <h2>1. 上传告警与证据</h2>
+        <p class="hint">仅接受 .json；文件只在本次分析中解析，不落盘。缺少 meta / devices 时，报告会明确写出证据缺口。</p>
+        <div class="upload-grid">
+          <label class="upload">
+            <span>告警文件（必填）</span>
+            <input type="file" id="file-alarms" accept=".json,application/json">
+            <em id="name-alarms">未选择</em>
+          </label>
+          <label class="upload">
+            <span>元数据文件（可选）</span>
+            <input type="file" id="file-meta" accept=".json,application/json">
+            <em id="name-meta">未选择</em>
+          </label>
+          <label class="upload">
+            <span>设备回显文件（可选）</span>
+            <input type="file" id="file-devices" accept=".json,application/json">
+            <em id="name-devices">未选择</em>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="btn-sample" class="ghost">载入内置样例</button>
+          <button id="btn-analyze" class="primary">开始分析</button>
+          <span id="analyze-status" class="status"></span>
+        </div>
+      </div>
+      <div id="analyze-result" class="result" hidden>
+        <div class="card summary-card">
+          <h2>2. 分析结论</h2>
+          <dl id="summary-list" class="kv"></dl>
+        </div>
+        <div id="groups"></div>
+        <div class="card">
+          <h2>审计摘要</h2>
+          <pre id="audit-view" class="code"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-check" class="panel">
+      <div class="card">
+        <h2>只读命令校验</h2>
+        <p class="hint">静态白名单是唯一放行依据；模型只追加一句风险提示，不会改变结论。被拒绝的命令不会发给模型。</p>
+        <div class="inline-form">
+          <input id="command-input" type="text" maxlength="256" placeholder="例如：display interface GigabitEthernet1/0/1">
+          <select id="vendor-select">
+            <option value="">自动/未指定</option>
+            <option value="huawei">华为 (huawei)</option>
+            <option value="h3c">H3C (h3c)</option>
+            <option value="cisco">思科 (cisco)</option>
+            <option value="ruijie">锐捷 (ruijie)</option>
+          </select>
+          <button id="btn-check" class="primary">校验</button>
+        </div>
+        <pre id="check-result" class="code" hidden></pre>
+      </div>
+    </section>
+
+    <section id="panel-models" class="panel">
+      <div class="card">
+        <h2>模型与角色绑定</h2>
+        <p class="hint">Key 只会写入本机 <code>config/secrets.local.json</code>（已在 .gitignore 中），页面永远只显示脱敏结果。</p>
+        <table class="table" id="provider-table">
+          <thead>
+            <tr><th>Provider</th><th>模型</th><th>Key 状态</th><th>填写新 Key</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <div class="actions">
+          <button id="btn-save-keys" class="primary">保存 Key</button>
+          <span id="keys-status" class="status"></span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>角色绑定</h2>
+        <p class="hint">主模型失败会自动切到备选；两者都不可用时回退规则引擎。修改会写回 <code>config/models.json</code>。</p>
+        <table class="table" id="role-table">
+          <thead>
+            <tr><th>角色</th><th>主模型</th><th>备选</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <div class="actions">
+          <button id="btn-save-roles" class="primary">保存绑定</button>
+          <span id="roles-status" class="status"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-selftest" class="panel">
+      <div class="card">
+        <h2>内置自检</h2>
+        <p class="hint">运行与 <code>run.py selftest</code> 相同的 unittest（全部离线），用于确认部署完整。</p>
+        <div class="actions">
+          <button id="btn-selftest" class="primary">运行自检</button>
+          <span id="selftest-status" class="status"></span>
+        </div>
+        <pre id="selftest-result" class="code" hidden></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    本工具只做只读分析，结论不能替代现场确认；所有命令执行前请人工复核。
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
