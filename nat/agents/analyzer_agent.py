@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import re
 from dataclasses import replace
 from typing import Any, Sequence
@@ -128,10 +130,12 @@ def analyze_all(
     audit: AuditLog | None = None,
     use_llm: bool = True,
 ) -> tuple[list[Analysis], list[Outcome]]:
-    analyses: list[Analysis] = []
-    outcomes: list[Outcome] = []
-    for group in route_result.groups:
-        analysis, outcome = analyze_group(
+    groups = list(route_result.groups)
+    if not groups:
+        return [], []
+
+    def _one(group):
+        return analyze_group(
             group,
             rules,
             bundle,
@@ -142,6 +146,9 @@ def analyze_all(
             audit=audit,
             use_llm=use_llm,
         )
-        analyses.append(analysis)
-        outcomes.append(outcome)
-    return analyses, outcomes
+
+    # 分组之间没有依赖，并行跑模型调用；结果仍按原分组顺序返回。
+    workers = min(4, len(groups))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="nat-analyze") as pool:
+        results = list(pool.map(_one, groups))
+    return [item[0] for item in results], [item[1] for item in results]

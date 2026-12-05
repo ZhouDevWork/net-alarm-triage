@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -171,19 +172,26 @@ def run(
     }
 
     reports: dict[str, str] = {}
-    briefs: dict[str, str] = {}
-    brief_outcomes: dict[str, Outcome] = {}
     for analysis in analyses:
-        gid = analysis.group.group_id
-        reports[gid] = render_report(analysis)
+        reports[analysis.group.group_id] = render_report(analysis)
+
+    def _brief(analysis):
         if llm_ready:
-            text, outcome = summarizer_agent.push_message(
+            return summarizer_agent.push_message(
                 analysis, client=client, audit=audit_log, use_llm=True
             )
-        else:
-            text, outcome = rule_push_message(analysis), Outcome()
-        briefs[gid] = text
-        brief_outcomes[gid] = outcome
+        return rule_push_message(analysis), Outcome()
+
+    # 各分组简报互不依赖，并行生成以缩短总耗时。
+    briefs: dict[str, str] = {}
+    brief_outcomes: dict[str, Outcome] = {}
+    if analyses:
+        with ThreadPoolExecutor(max_workers=min(4, len(analyses)), thread_name_prefix="nat-brief") as pool:
+            brief_results = list(pool.map(_brief, analyses))
+        for analysis, (text, outcome) in zip(analyses, brief_results):
+            gid = analysis.group.group_id
+            briefs[gid] = text
+            brief_outcomes[gid] = outcome
 
     command_checks = _recheck_commands(analyses)
     return RunResult(

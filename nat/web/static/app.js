@@ -128,12 +128,27 @@ function renderAnalyze(data) {
   $("analyze-result").hidden = false;
   const list = $("summary-list");
   list.innerHTML = "";
+  const steps = (data.audit && data.audit.steps) || [];
+  const timing = steps
+    .filter((step) => step.latency_ms)
+    .map((step) => `${step.step}:${(step.latency_ms / 1000).toFixed(1)}s`);
+  // 完整报告的固定标题：缺一个就说明模型/渲染环节出了问题，必须在页面上提示。
+  const HEADS = [
+    "# 故障分析报告", "## 故障分组概况", "## 告警因果判定", "## 根因推测",
+    "## 影响范围评估", "## 优先排查步骤", "## 风险标记",
+  ];
+  const incomplete = data.groups
+    .filter((group) => HEADS.some((head) => !String(group.report || "").includes(head)))
+    .map((group) => group.group_id);
+
   const rows = [
     ["状态", `${data.status}（${STATUS_TEXT[data.status] || "未知"}）`],
     ["理由", data.reason || "—"],
     ["分组数", String(data.groups.length)],
     ["丢弃告警", String(data.audit.dropped)],
     ["模型来源", Object.entries(data.models || {}).map(([k, v]) => `${k}=${v}`).join("；") || "规则引擎"],
+    ["各步耗时", timing.join("；") || "未调用模型（规则引擎）"],
+    ["报告完整性", incomplete.length ? `缺固定标题：${incomplete.join("、")}` : "7 个固定标题齐全"],
   ];
   rows.forEach(([k, v]) => {
     list.appendChild(el("dt", "", k));

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any, Iterable
 
 # 审计允许的字段；新增字段必须显式在这里登记，形成白名单。
@@ -30,13 +31,16 @@ class AuditLog:
 
     def __init__(self, entries: Iterable[dict[str, Any]] | None = None) -> None:
         self.entries: list[dict[str, Any]] = [dict(item) for item in (entries or [])]
+        # 并行调用多个模型时用锁保护，保证条目完整、不交错。
+        self._lock = threading.Lock()
 
     def add(self, **fields: Any) -> dict[str, Any]:
         unknown = set(fields) - ALLOWED_FIELDS
         if unknown:
             raise ValueError(f"审计字段不在白名单内：{sorted(unknown)}")
         entry = {key: value for key, value in fields.items() if value is not None}
-        self.entries.append(entry)
+        with self._lock:
+            self.entries.append(entry)
         return entry
 
     def extend(self, items: Iterable[dict[str, Any]]) -> None:
