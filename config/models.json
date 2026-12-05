@@ -1,5 +1,5 @@
 {
-  "_comment": "模型注册表：只存 provider 元信息与角色绑定，禁止写入任何 api_key。密钥走环境变量 NAT_<PROVIDER>_API_KEY 或 config/secrets.local.json。",
+  "_comment": "模型注册表：只存 provider 元信息与角色绑定，禁止写入任何 api_key。密钥走环境变量 NAT_<PROVIDER>_API_KEY 或 config/secrets.local.json；base_url/model 也可用 NAT_<PROVIDER>_BASE_URL、NAT_<PROVIDER>_MODEL 临时覆盖（便于对接聚合网关）。",
   "defaults": {
     "timeout_seconds": 25,
     "retries": 1,
@@ -23,9 +23,21 @@
     }
   },
   "roles": {
-    "router": {"primary": "qwen", "fallback": "deepseek"},
-    "analyzer": {"primary": "deepseek", "fallback": "qwen"},
-    "summarizer": {"primary": "qwen", "fallback": "kimi"},
-    "safecheck": {"primary": "kimi", "fallback": "deepseek"}
+    "router": {
+      "primary": "qwen",
+      "fallback": "deepseek"
+    },
+    "analyzer": {
+      "primary": "deepseek",
+      "fallback": "qwen"
+    },
+    "summarizer": {
+      "primary": "qwen",
+      "fallback": "kimi"
+    },
+    "safecheck": {
+      "primary": "qwen",
+      "fallback": "kimi"
+    }
   }
 }

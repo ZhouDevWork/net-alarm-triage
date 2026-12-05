@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 import urllib.error
 import urllib.request
@@ -115,6 +116,9 @@ def load_registry(path: str | Path | None = None) -> Registry:
             raise LLMError(f"provider {name} 配置必须是对象")
         base_url = str(item.get("base_url", "")).strip()
         model = str(item.get("model", "")).strip()
+        # 允许用环境变量把某家指向聚合网关/代理，无需改动仓库内配置
+        base_url = os.environ.get(f"NAT_{name.upper()}_BASE_URL", base_url).strip() or base_url
+        model = os.environ.get(f"NAT_{name.upper()}_MODEL", model).strip() or model
         if not base_url.startswith(("http://", "https://")):
             raise LLMError(f"provider {name} 的 base_url 非法：{base_url!r}")
         if not model:
@@ -164,17 +168,23 @@ def extract_json(text: str) -> dict[str, Any]:
     if raw.startswith("```"):
         lines = [line for line in raw.splitlines() if not line.strip().startswith("```")]
         raw = "\n".join(lines).strip()
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end <= start:
+    decoder = json.JSONDecoder()
+    cursor = raw.find("{")
+    if cursor == -1:
         raise LLMError("模型输出中没有 JSON 对象", retryable=True)
-    try:
-        payload = json.loads(raw[start : end + 1])
-    except ValueError as exc:
-        raise LLMError(f"模型输出 JSON 解析失败：{exc}", retryable=True) from exc
-    if not isinstance(payload, dict):
-        raise LLMError("模型输出的 JSON 不是对象", retryable=True)
-    return payload
+    last_error = ""
+    while cursor != -1:
+        try:
+            payload, _ = decoder.raw_decode(raw[cursor:])
+        except ValueError as exc:
+            last_error = str(exc)
+            cursor = raw.find("{", cursor + 1)
+            continue
+        if isinstance(payload, dict):
+            return payload
+        last_error = "解析结果不是对象"
+        cursor = raw.find("{", cursor + 1)
+    raise LLMError(f"模型输出 JSON 解析失败：{last_error or '未找到对象'}", retryable=True)
 
 
 def _http_post(url: str, api_key: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
@@ -268,6 +278,37 @@ class LLMClient:
             raise LLMError("模型返回空内容", retryable=True)
         return text
 
+    def probe(self, provider: str) -> tuple[bool, str, int]:
+        """对单个 provider 发一条最小请求，验证 key 与地址是否可用。
+
+        只做连通性验证，不进入业务逻辑；返回 (是否成功, 说明, 耗时毫秒)。
+        错误信息已截断且不含 key。
+        """
+        cfg = self.registry.providers.get(provider)
+        if cfg is None:
+            return False, f"未注册的 provider：{provider}", 0
+        api_key = self.keys.get(provider, "")
+        if not api_key:
+            return False, "未配置 API Key", 0
+        payload = {
+            "model": cfg.model,
+            "messages": [{"role": "user", "content": "ping"}],
+            "temperature": 0,
+            "max_tokens": 8,
+            "stream": False,
+        }
+        started = time.monotonic()
+        try:
+            body = self.transport(cfg.endpoint, api_key, payload, self.registry.timeout)
+        except LLMError as exc:
+            return False, str(exc)[:120], int((time.monotonic() - started) * 1000)
+        except Exception as exc:  # noqa: BLE001 - 探针不抛异常给 CLI
+            return False, f"{type(exc).__name__}: {str(exc)[:100]}", int((time.monotonic() - started) * 1000)
+        latency = int((time.monotonic() - started) * 1000)
+        if not isinstance(body, dict) or not body.get("choices"):
+            return False, "响应缺少 choices 字段", latency
+        return True, "连通", latency
+
     def call(
         self,
         role: str,
@@ -300,6 +341,18 @@ class LLMClient:
                                  error=exc.message[:120], group_id=group_id)
                     errors.append(f"{name}: {exc.message[:80]}")
                     if exc.retryable and attempt <= self.registry.retries:
+                        continue
+                    break
+                except Exception as exc:  # noqa: BLE001 - 传输/解析层的非预期异常也要可回退
+                    # 例如注入的 transport 抛 RuntimeError、socket 层异常等：
+                    # 统一包装成可重试错误，避免一个 provider 的异常击穿整个分析流程。
+                    elapsed = int((time.monotonic() - started) * 1000)
+                    message = f"{type(exc).__name__}: {str(exc)[:100]}"
+                    self._record(step=step, role=role, provider=name, model=provider.model,
+                                 latency_ms=elapsed, fallback_from=fallback_from, attempt=attempt,
+                                 error=message, group_id=group_id)
+                    errors.append(f"{name}: {message[:80]}")
+                    if attempt <= self.registry.retries:
                         continue
                     break
                 elapsed = int((time.monotonic() - started) * 1000)

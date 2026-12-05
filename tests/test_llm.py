@@ -59,6 +59,11 @@ class ExtractJsonTest(unittest.TestCase):
             extract_json("抱歉，我无法回答")
         self.assertTrue(ctx.exception.retryable)
 
+    def test_trailing_prose_after_json(self) -> None:
+        # 实网联调发现：qwen 会在 JSON 后追加解释，切片法会报 "Extra data"
+        text = '{"safe": true}\n\n补充说明：以上结果来自静态检查 {示例}。'
+        self.assertEqual(extract_json(text), {"safe": True})
+
 
 class LLMClientTest(unittest.TestCase):
     def setUp(self) -> None:
