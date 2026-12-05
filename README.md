@@ -6,6 +6,8 @@
 - v26.1 起可选**只读采集**：按本地清单 SSH 登录设备，只执行命令目录里的 `display`/`show`，采完即断开；
 - 任何模式下都不写设备配置、不保存配置、不执行重启/删除/ACL 变更；模型只能补充措辞与根因猜想，不能改变放行结论。
 
+源码仓库：<https://github.com/ZhouDevWork/net-alarm-triage>（公开，含 v26.1.1 的 Windows 单文件 exe）。
+
 版本历史见 [CHANGELOG.md](CHANGELOG.md)；第一次上手请照着 [演示-连接设备与使用.md](演示-连接设备与使用.md) 走一遍。
 
 ## 目录结构
