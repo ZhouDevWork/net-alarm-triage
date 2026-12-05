@@ -501,7 +501,7 @@ def _impact_lines(
     lines = [_format_template(template, objects)] if template else []
     lines.append(f"涉及设备：{'、'.join(group.devices)}；涉及告警：{len(group.alarms)} 条。")
 
-    business = meta.get("business_map") or {}
+    business = (meta or {}).get("business_map") or {}
     device_set = {device.upper() for device in group.devices}
     object_set = {alarm.obj.upper() for alarm in group.alarms if alarm.obj}
     if group.object_label:
@@ -535,10 +535,12 @@ def analyze_group(
     group: Group,
     rules: RuleSet,
     bundle: Bundle,
-    meta: dict[str, Any],
+    meta: dict[str, Any] | None,
     commands_cfg: dict[str, Any],
     allow_sensitive: bool = False,
 ) -> Analysis:
+    # 公开 API 允许不传 meta；统一成空字典，避免下游 .get 崩在 None 上
+    meta = meta or {}
     alarms = list(group.alarms)
     types = [group.fault_types[a.alarm_id] for a in alarms]
     facts = bundle.facts_for(group.devices)

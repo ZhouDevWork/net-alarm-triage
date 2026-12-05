@@ -52,5 +52,18 @@ class CliErrorTest(unittest.TestCase):
         self.assertIn("文件编码不是 UTF-8", proc.stderr)
 
 
+    def test_check_cmd_offline_still_returns_verdict(self) -> None:
+        """无 key / --no-llm 时 check-cmd 也必须给出静态结论（模型只做补充）。"""
+        proc = self._run("--no-llm", "check-cmd", "display version")
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn('"safe": true', proc.stdout)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_check_cmd_rejects_write_command(self) -> None:
+        proc = self._run("--no-llm", "check-cmd", "system-view")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn('"safe": false', proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

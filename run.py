@@ -23,9 +23,13 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
-from nat import agent, analyzer, pipeline, safecheck, summarizer  # noqa: E402
+from nat import agent, analyzer, audit as audit_mod, llm, orchestrator, pipeline, safecheck, secrets, summarizer  # noqa: E402
+from nat.agents import safecheck_agent  # noqa: E402
 from nat.models import InputError  # noqa: E402
 from nat.rules import RulesError  # noqa: E402
+
+DEFAULT_MODELS = PACKAGE_ROOT / "config" / "models.json"
+DEFAULT_SECRETS = PACKAGE_ROOT / "config" / "secrets.local.json"
 
 
 def _force_utf8() -> None:
@@ -43,6 +47,66 @@ def _print_json(payload: object) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def _secrets_path(args: argparse.Namespace) -> Path:
+    return Path(args.secrets).expanduser() if getattr(args, "secrets", None) else DEFAULT_SECRETS
+
+
+def _build_client(args: argparse.Namespace, audit_log: audit_mod.AuditLog) -> llm.LLMClient | None:
+    """按参数与本地密钥构建模型客户端；缺 key 且可交互时逐家询问。
+
+    缺 key、用户跳过、模型全失败都不会报错：相关角色自动回退规则引擎。
+    """
+    if not getattr(args, "llm", True):
+        print("已按 --no-llm 关闭模型调用，使用规则引擎模式", file=sys.stderr)
+        return None
+    registry = llm.load_registry(getattr(args, "models", None) or DEFAULT_MODELS)
+    names = list(registry.providers)
+    keys = secrets.resolve_keys(names)
+    missing = [name for name in names if not keys.get(name)]
+    if missing:
+        print(
+            "未配置 API Key：" + "、".join(missing) + "（缺 key 的角色将回退规则引擎）",
+            file=sys.stderr,
+        )
+        interactive = sys.stdin.isatty() and not getattr(args, "no_prompt", False)
+        if interactive:
+            keys = secrets.prompt_for_keys(missing, path=_secrets_path(args))
+            still_missing = [name for name in names if not keys.get(name)]
+            if still_missing:
+                print("仍未配置：" + "、".join(still_missing), file=sys.stderr)
+    client = llm.LLMClient(registry, keys, audit=audit_log)
+    configured = client.configured()
+    if client.usable:
+        print("模型：" + "；".join(f"{name}={key}" for name, key in configured.items()), file=sys.stderr)
+    else:
+        print("当前使用规则兜底模式（无可用模型）", file=sys.stderr)
+    return client
+
+
+def _print_result(result: object, out: str | None) -> None:
+    """统一打印 status/模型来源/简报/报告，尽量复用 result 里已有的文本。"""
+    contract = getattr(result, "contract")
+    analyses = getattr(result, "analyses")
+    reports = getattr(result, "reports", {}) or {}
+    briefs = getattr(result, "briefs", {}) or {}
+    models = getattr(result, "models", {}) or {}
+    print(f"status={contract['status']} 分组={len(analyses)}")
+    if models:
+        print("模型：" + "；".join(f"{role}={label}" for role, label in models.items()))
+    delayed: list[str] = []
+    for analysis in analyses:
+        gid = analysis.group.group_id
+        text = briefs.get(gid) or summarizer.push_message(analysis)
+        report = reports.get(gid) or analyzer.render_report(analysis)
+        delayed.append(f"{text}\n\n{report}")
+    for block in delayed:
+        print()
+        print(block)
+    if out:
+        written = result.write(out)
+        print(f"\n已写出 {len(written)} 个文件到 {out}", file=sys.stderr)
+
+
 def cmd_route(args: argparse.Namespace) -> int:
     result = pipeline.run_files(
         args.alarms,
@@ -58,20 +122,20 @@ def cmd_route(args: argparse.Namespace) -> int:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    result = pipeline.run_files(
+    audit_log = audit_mod.AuditLog()
+    client = _build_client(args, audit_log)
+    result = orchestrator.run_files(
         args.alarms,
         meta_path=args.meta,
         devices_path=args.devices,
-        out_dir=args.out,
         rule_path=args.rules,
         command_path=args.commands,
+        client=client,
+        audit=audit_log,
+        use_llm=client is not None and client.usable,
+        allow_sensitive=args.allow_sensitive,
     )
-    print(f"status={result.contract['status']} 分组={len(result.analyses)}")
-    for analysis in result.analyses:
-        print()
-        print(summarizer.push_message(analysis))
-        print()
-        print(analyzer.render_report(analysis))
+    _print_result(result, args.out)
     return 0
 
 
@@ -85,6 +149,8 @@ def cmd_agent(args: argparse.Namespace) -> int:
         print(f"[补采] 第 {round_no} 轮使用回显文件：{path}（{len(calls)} 项）", file=sys.stderr)
         return pipeline.load_json(path)
 
+    audit_log = audit_mod.AuditLog()
+    client = _build_client(args, audit_log)
     run = agent.run_agent(
         pipeline.load_json(args.alarms),
         pipeline.load_json(args.meta) if args.meta else None,
@@ -93,21 +159,36 @@ def cmd_agent(args: argparse.Namespace) -> int:
         max_rounds=args.max_rounds,
         rule_path=args.rules,
         command_path=args.commands,
+        client=client,
+        audit=audit_log,
+        use_llm=client is not None and client.usable,
+        allow_sensitive=args.allow_sensitive,
     )
     result = run.result
     print(f"status={result.contract['status']} 轮次={len(run.rounds)} 分组={len(result.analyses)}")
     for step in run.rounds:
         print(f"  第{step.round}轮 status={step.status} 分组={step.groups} 待采={len(step.tool_calls)}")
     print(f"停止原因：{run.stopped_reason}")
-    for analysis in result.analyses:
-        print()
-        print(summarizer.push_message(analysis))
-        print()
-        print(analyzer.render_report(analysis))
+    _print_result(result, None)
     if args.out:
         written = run.write(args.out)
         print(f"\n已写出 {len(written)} 个文件到 {args.out}", file=sys.stderr)
     return 0
+
+
+def cmd_llm_check(args: argparse.Namespace) -> int:
+    """逐家探测模型连通性；只发一条最小请求，不参与业务分析。"""
+    registry = llm.load_registry(args.models or DEFAULT_MODELS)
+    keys = secrets.resolve_keys(list(registry.providers))
+    print(secrets.summary(keys))
+    client = llm.LLMClient(registry, keys)
+    failed = 0
+    for name, cfg in registry.providers.items():
+        ok, message, latency = client.probe(name)
+        status = "OK" if ok else "FAIL"
+        print(f"[{status}] {cfg.label}（{name}）model={cfg.model} url={cfg.base_url} {latency}ms {message}")
+        failed += 0 if ok else 1
+    return 1 if failed else 0
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -116,6 +197,19 @@ def cmd_check(args: argparse.Namespace) -> int:
         print("缺少待校验命令：位置参数 command 或 --command", file=sys.stderr)
         return 2
     verdict = safecheck.classify(command, args.vendor)
+    # 只有静态闸门放行后才让模型补一句风险说明：被拒命令不发给模型，避免外泄与空转
+    if verdict.get("safe") and getattr(args, "llm", True):
+        audit_log = audit_mod.AuditLog()
+        try:
+            client = _build_client(args, audit_log)
+            if client is not None and client.usable:
+                enriched, outcome = safecheck_agent.check(
+                    command, args.vendor, client=client, audit=audit_log, use_llm=True
+                )
+                if outcome.provider:  # provider 非空表示确实是模型给出的补充说明
+                    verdict = enriched
+        except (RulesError, llm.LLMError, OSError) as exc:
+            logging.getLogger("nat").warning("模型补充说明不可用，仅返回静态结论：%s", exc)
     _print_json(verdict)
     return 0 if verdict.get("safe") else 1
 
@@ -131,6 +225,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rules", help="规则文件路径，默认 config/rules.json")
     parser.add_argument("--commands", help="命令目录路径，默认 config/commands.json")
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
+    parser.add_argument("--models", help="模型注册表路径，默认 config/models.json")
+    parser.add_argument("--secrets", help="本地密钥文件路径，默认 config/secrets.local.json")
+    parser.add_argument("--no-llm", dest="llm", action="store_false", help="关闭模型调用，纯规则模式")
+    parser.add_argument("--no-prompt", action="store_true", help="缺少 API Key 时不交互询问")
+    parser.add_argument("--allow-sensitive", action="store_true", help="允许在报告中输出敏感只读命令（需人工确认）")
+    parser.set_defaults(llm=True, no_prompt=False, allow_sensitive=False, models=None, secrets=None)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_route = sub.add_parser("route", help="只跑调度路由，输出标准 JSON 契约")
@@ -165,6 +265,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_self = sub.add_parser("selftest", help="运行内置单元测试")
     p_self.set_defaults(func=cmd_selftest)
+
+    p_llm = sub.add_parser("llm-check", help="逐家探测模型连通性与密钥有效性（只发最小请求）")
+    p_llm.set_defaults(func=cmd_llm_check)
     return parser
 
 

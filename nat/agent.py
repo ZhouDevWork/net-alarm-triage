@@ -96,8 +96,16 @@ def run_agent(
     commands_cfg: dict[str, Any] | None = None,
     rule_path: str | None = None,
     command_path: str | None = None,
+    client: Any = None,
+    audit: Any = None,
+    use_llm: bool = False,
+    allow_sensitive: bool = False,
 ) -> AgentRun:
-    """迭代执行，最多 ``max_rounds`` 轮（默认 3）。"""
+    """迭代执行，最多 ``max_rounds`` 轮（默认 3）。
+
+    ``use_llm`` 为真且 ``client`` 可用时，每轮走四 Agent 编排；否则走纯规则版
+    pipeline。两种模式的结果对象字段一致，``AgentRun.write`` 行为不变。
+    """
     if max_rounds < 1:
         raise ValueError("max_rounds 必须 >= 1")
 
@@ -106,15 +114,32 @@ def run_agent(
     reason = ""
 
     for round_no in range(1, max_rounds + 1):
-        result = pipeline.run(
-            alarms_payload,
-            meta_payload,
-            devices,
-            rules=rules,
-            commands_cfg=commands_cfg,
-            rule_path=rule_path,
-            command_path=command_path,
-        )
+        if use_llm and client is not None:
+            from . import orchestrator  # 延迟导入，避免规则模式依赖网络模块
+
+            result = orchestrator.run(
+                alarms_payload,
+                meta_payload,
+                devices,
+                rules=rules,
+                commands_cfg=commands_cfg,
+                rule_path=rule_path,
+                command_path=command_path,
+                client=client,
+                audit=audit,
+                use_llm=True,
+                allow_sensitive=allow_sensitive,
+            )
+        else:
+            result = pipeline.run(
+                alarms_payload,
+                meta_payload,
+                devices,
+                rules=rules,
+                commands_cfg=commands_cfg,
+                rule_path=rule_path,
+                command_path=command_path,
+            )
         calls = result.contract["tool_calls"]
         steps.append(AgentStep(round_no, result.contract["status"], calls, len(result.analyses)))
 
