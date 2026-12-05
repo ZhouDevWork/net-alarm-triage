@@ -190,6 +190,9 @@ build_exe.bat
   `NAT_NO_BROWSER=1` 可关闭自动开浏览器（无人值守/自测用）。
 - 已知风险：PyInstaller 单文件产物在部分杀软下会被误报，企业环境建议走 Docker 或源码运行；
   把 exe 放到 `Program Files` 等受保护目录时，页面保存 Key 会失败——请放在用户可写目录。
+- 桌面快捷方式：`build_shortcut.ps1` 会在桌面创建「网络告警根因分析 Agent」快捷方式
+  （目标为 `dist\网络告警根因分析Agent.exe`，工作目录即 `dist`，图标取自 exe 本身）。
+  重新打包 exe 后快捷方式无需重建（路径不变）；若把 `dist` 挪走需重跑一次该脚本。
 
 ## 容器化（Docker）
 
