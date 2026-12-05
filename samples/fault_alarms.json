@@ -1,0 +1,55 @@
+{
+  "alarms": [
+    {
+      "alarm_id": "alarm-101",
+      "device_name": "RTR-CORE-01",
+      "alarm_time": "2026-12-05 10:00:00",
+      "title": "光模块收光功率过低",
+      "detail": "GE0/0/1 Rx Power -24.30 dBm，低于收光灵敏度阈值",
+      "severity": "critical",
+      "vendor": "huawei",
+      "object": "GE0/0/1",
+      "correlation_id": "INC-20261205-101"
+    },
+    {
+      "alarm_id": "alarm-102",
+      "device_name": "RTR-CORE-01",
+      "alarm_time": "2026-12-05 10:00:04",
+      "title": "接口物理状态Down",
+      "detail": "GE0/0/1 接口物理状态 Down，链路中断",
+      "severity": "critical",
+      "vendor": "huawei",
+      "object": "GE0/0/1",
+      "correlation_id": "INC-20261205-101"
+    },
+    {
+      "alarm_id": "alarm-103",
+      "device_name": "RTR-CORE-01",
+      "alarm_time": "2026-12-05 10:00:09",
+      "title": "BGP邻居状态异常",
+      "detail": "BGP neighbor 10.1.1.2 state Established -> Idle",
+      "severity": "major",
+      "vendor": "huawei",
+      "object": "10.1.1.2",
+      "correlation_id": "INC-20261205-101"
+    },
+    {
+      "alarm_id": "alarm-104",
+      "device_name": "SW-ACC-03",
+      "alarm_time": "2026-12-05 10:01:30",
+      "title": "CPU利用率过高",
+      "detail": "CPU utilization 95% for 5 minutes",
+      "severity": "major",
+      "vendor": "h3c"
+    },
+    {
+      "alarm_id": "alarm-105",
+      "device_name": "SW-ACC-03",
+      "alarm_time": "2026-12-05 09:00:00",
+      "title": "[测试]接口Down演练",
+      "detail": "演练测试告警，无需处理",
+      "severity": "minor",
+      "status": "cleared"
+    }
+  ]
+}

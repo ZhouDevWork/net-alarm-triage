@@ -1,0 +1,46 @@
+{
+  "devices": {
+    "RTR-CORE-01": {
+      "vendor": "huawei",
+      "collection_status": "ok",
+      "collected_at": "2026-12-05 10:05:00",
+      "intents": {
+        "interface_status": {
+          "status": "ok",
+          "raw": "Interface                  PHY     Protocol\nGE0/0/1                    down    down\nGE0/0/2                    up      up\n"
+        },
+        "interface_detail": {
+          "status": "ok",
+          "raw": "GigabitEthernet0/0/1 current state : DOWN\nLine protocol current state : DOWN\n"
+        },
+        "optical": {
+          "status": "ok",
+          "raw": "GE0/0/1 transceiver information:\nRx Power(dBm)                : -24.30\nTx Power(dBm)                : -2.10\n"
+        },
+        "logbuffer": {
+          "status": "ok",
+          "raw": "2026-12-05 10:00:02 %LINK-3-UPDOWN: Interface GigabitEthernet0/0/1, changed state to down\n2026-12-05 10:00:08 %BGP-5-ADJCHANGE: neighbor 10.1.1.2 state Established -> Idle\n"
+        },
+        "protocol_neighbor": {
+          "status": "ok",
+          "raw": "BGP local router ID 10.1.1.1\n Neighbor        V    AS    MsgRcvd    MsgSent    State\n 10.1.1.2        4  65001        120         118    Idle\n"
+        }
+      }
+    },
+    "SW-ACC-03": {
+      "vendor": "h3c",
+      "collection_status": "ok",
+      "collected_at": "2026-12-05 10:06:00",
+      "intents": {
+        "cpu_memory": {
+          "status": "ok",
+          "raw": "CPU utilization for five seconds: 95%/3%; one minute: 91%; five minutes: 89%\n"
+        },
+        "memory_usage": {
+          "status": "ok",
+          "raw": "Memory usage: 58%\n"
+        }
+      }
+    }
+  }
+}

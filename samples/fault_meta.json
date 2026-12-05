@@ -1,0 +1,16 @@
+{
+  "device_roles": {
+    "RTR-CORE-01": "core",
+    "SW-ACC-03": "access"
+  },
+  "business_map": {
+    "RTR-CORE-01": "核心上行互联（出口/专线网段）",
+    "SW-ACC-03": "接入层办公终端"
+  },
+  "alarms": {
+    "alarm-101": {"vendor": "huawei"},
+    "alarm-102": {"vendor": "huawei"},
+    "alarm-103": {"vendor": "huawei"},
+    "alarm-104": {"vendor": "h3c"}
+  }
+}
