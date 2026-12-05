@@ -131,6 +131,75 @@ class RuleSet:
         return "中"
 
 
+_REQUIRED_WINDOWS = ("dedupe_seconds", "group_seconds", "causality_seconds")
+
+
+def _validate_coverage(
+    payload: dict[str, Any],
+    fault_types: tuple[FaultType, ...],
+    risks: dict[str, list[str]],
+    impacts: dict[str, str],
+    intents: dict[str, list[str]],
+    windows: dict[str, int],
+) -> None:
+    """配置自检：缺项直接抛 RulesError，避免运行期静默回落。
+
+    背景：risk_level_for() 未命中时回落“中”、impact 缺项回落 unknown，
+    这类兜底会让“漏配”看起来像“正常判定”，必须在校验阶段暴露。
+    """
+    names = [item.name for item in fault_types]
+    declared = set(names)
+    if len(declared) != len(names):
+        raise RulesError("fault_types 存在重名")
+    for item in fault_types:
+        if item.category not in CATEGORIES:
+            raise RulesError(f"故障类型 {item.name} 的分类 {item.category!r} 未在 categories 中声明")
+
+    seen: dict[str, str] = {}
+    for level, items in risks.items():
+        if not isinstance(items, list):
+            raise RulesError(f"risk.{level} 必须是数组")
+        for name in items:
+            if name not in declared:
+                raise RulesError(f"risk.{level} 引用了未声明的故障类型：{name}")
+            if name in seen:
+                raise RulesError(f"故障类型 {name} 同时出现在 risk.{seen[name]} 与 risk.{level}")
+            seen[name] = level
+    missing = [name for name in names if name not in seen]
+    if missing:
+        raise RulesError("risk 未覆盖故障类型：" + "、".join(missing))
+
+    missing = [name for name in names if name not in impacts]
+    if missing:
+        raise RulesError("impact 未覆盖故障类型：" + "、".join(missing))
+    extra = sorted(set(impacts) - declared)
+    if extra:
+        raise RulesError("impact 含未声明的故障类型：" + "、".join(extra))
+    for name, template in impacts.items():
+        try:
+            template.format(objects="X")
+        except (KeyError, IndexError, ValueError) as exc:
+            raise RulesError(
+                f"impact.{name} 模板无法格式化（占位符只允许 {{objects}}）：{exc}"
+            ) from exc
+
+    for item in payload["causality"]:
+        for side in ("cause", "effect"):
+            value = item.get(side)
+            if value not in declared:
+                raise RulesError(f"causality 引用了未声明的故障类型：{value!r}")
+
+    for key in _REQUIRED_WINDOWS:
+        if key not in windows:
+            raise RulesError(f"windows 缺少字段：{key}")
+        if windows[key] <= 0:
+            raise RulesError(f"windows.{key} 必须为正整数")
+
+    for name in intents:
+        if name not in CATEGORIES:
+            raise RulesError(f"intents_by_category 的分类 {name!r} 未在 categories 中声明")
+
+
 def load_rules(path: str | Path | None = None) -> RuleSet:
     target = Path(path) if path else DEFAULT_RULES_PATH
     try:
@@ -171,10 +240,15 @@ def load_rules(path: str | Path | None = None) -> RuleSet:
             (item["effect"], int(item.get("window", payload["windows"].get("causality_seconds", 300))))
         )
 
-    windows = {k: int(v) for k, v in payload["windows"].items()}
-    intents = {k: list(v) for k, v in payload["intents_by_category"].items()}
-    risk = {k: list(v) for k, v in payload.get("risk", {}).items()}
-    impact = {k: str(v) for k, v in payload.get("impact", {}).items()}
+    try:
+        windows = {k: int(v) for k, v in payload["windows"].items()}
+        intents = {k: list(v) for k, v in payload["intents_by_category"].items()}
+        risk = {k: list(v) for k, v in payload.get("risk", {}).items()}
+        impact = {k: str(v) for k, v in payload.get("impact", {}).items()}
+    except (TypeError, ValueError) as exc:
+        raise RulesError(f"规则字段类型错误：{exc}") from exc
+
+    _validate_coverage(payload, fault_types, risk, impact, intents, windows)
 
     return RuleSet(
         raw=payload,
