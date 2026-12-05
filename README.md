@@ -7,7 +7,7 @@
 
 ```
 net-alarm-triage/
-├── run.py                  # CLI 入口：route / run / agent / check-cmd / selftest
+├── run.py                  # CLI 入口：route / run / agent / check-cmd / llm-check / selftest
 ├── start.bat               # Windows 一键启动（自动定位 venv / py / python）
 ├── nat/
 │   ├── models.py           # 告警与元数据解析、字段归一化、时间/接口/IP 抽取
@@ -18,12 +18,19 @@ net-alarm-triage/
 │   ├── analyzer.py         # Agent2：因果判定、根因猜想+置信度、报告渲染
 │   ├── summarizer.py       # Agent3：钉钉/企业微信两段式简报
 │   ├── pipeline.py         # 单轮编排与产物落盘（router.json / audit.json / reports / briefs）
-│   └── agent.py            # 闭环编排：need_collect → 补采 → 重推理 → 出报告
+│   ├── agent.py            # 闭环编排：need_collect → 补采 → 重推理 → 出报告
+│   ├── orchestrator.py     # 阶段二编排：四 Agent × 多模型，统一产物与审计
+│   ├── llm.py              # OpenAI 兼容适配层（主/备回退、超时重试、JSON 抽取）
+│   ├── secrets.py          # Key 读取（env > 本地文件）、脱敏、交互录入
+│   ├── audit.py            # 白名单审计（只记 provider/model/延迟，永不记 key）
+│   ├── prompts.py          # 四个 Agent 的系统提示词与不可信数据包裹
+│   └── agents/             # 四个 Agent 的“规则基线 + 模型增强”实现
 ├── config/
 │   ├── rules.json          # 分类、故障类型、因果边、时间窗、影响与风险规则
-│   └── commands.json       # 四厂商只读命令目录 + 说明
+│   ├── commands.json       # 四厂商只读命令目录 + 说明
+│   └── models.json         # 模型注册表：provider 元信息 + 角色绑定（不含 key）
 ├── samples/                # 5 条样例告警 + 元数据 + 设备回显 + 补采回显
-├── tests/                  # unittest（90 项）
+├── tests/                  # unittest（127 项）
 └── out/                    # 样例运行产物（可删除重建）
 ```
 
@@ -36,7 +43,7 @@ cd "D:/Program Files (x86)/Agent/net-alarm-triage"
 "/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py selftest
 ```
 
-期望末行：`OK`（90 个用例通过，约 0.2s）。
+期望末行：`OK`（127 个用例通过，约 1s，全部离线）。
 
 Windows 双击或命令行启动（自动定位 `.venv`、`py -3`、`python`）：
 
@@ -89,6 +96,57 @@ start.bat check-cmd "display interface brief" --vendor huawei
 - 采集器返回空值 / 空对象视为“本轮无法补齐”，立即停止，避免死循环。
 - 合并策略：同设备的 `vendor`/`collection_status` 后到覆盖，`intents` 逐项追加，不删除已有回显。
 
+## 多模型 Agent（阶段二）
+
+`nat/orchestrator.py` 把四个 Agent 串成一条链：路由 → 逐组根因推理 → 逐组简报 → 命令复检。
+每个角色先跑规则基线，再由模型增强；缺 Key、调用失败、输出不合规都自动回退规则版，主流程不中断。
+
+模型与角色绑定在 `config/models.json`（只存 `base_url`/`model`，**不存 Key**）：
+
+| 角色 | 主 | 备 | 模型能改什么 |
+| --- | --- | --- | --- |
+| router | qwen | deepseek | 只改分组边界与组名；`tool_calls` 永远由规则生成 |
+| analyzer | deepseek | qwen | 只输出根因猜想 JSON；证据必须命中原回显片段，步骤/命令仍由规则渲染 |
+| summarizer | qwen | kimi | 简报 ≤6 行；设备名与告警 ID 必须属于本组 |
+| safecheck | qwen | kimi | `safe` 只由静态闸门决定，模型仅追加一句风险提示 |
+
+Key 读取顺序：环境变量 `NAT_DEEPSEEK_API_KEY` / `NAT_QWEN_API_KEY` / `NAT_KIMI_API_KEY`
+> `config/secrets.local.json`（已被 `.gitignore` 忽略）> 交互询问（`--no-prompt` 可关闭询问）。
+
+```bash
+# 逐家探测连通性，输出 [OK]/[FAIL] 与延迟，不会打印完整 Key
+"/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py llm-check
+
+# 带模型的完整流水线
+"/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py run \\
+  --alarms samples/alarms.json --meta samples/meta.json \\
+  --devices samples/device_output.json --out out_llm
+```
+
+联调结论（2026-12-05，本机）：提供的单一 Key 仅**通义千问**可用，DeepSeek / Kimi 官方接口均返回
+401；默认运行会看到 `deepseek 401 → 回退 qwen`（审计里有 `fallback_from`），属预期。三家 Key 都配好后无需改代码。
+
+可用环境变量临时改指向（例如统一走聚合网关），不必改仓库内配置：
+
+```bash
+NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek-chat ...
+```
+
+降级与开关：`--no-llm` 纯规则模式；`--no-prompt` 缺 Key 时不提问；`--models` / `--secrets` 指定文件。
+
+审计落盘在 `audit.json`：`steps[]`（step/role/provider/model/latency_ms/fallback_from/attempt/rule_fallback/error）、
+`models`（每个角色实际来源）、`command_checks`（报告内命令复检）。审计只接受白名单字段，Key 不会入库；
+新增字段必须先改 `nat/audit.py` 的 `ALLOWED_FIELDS`，否则抛 `ValueError`。
+
+`check-cmd` 静态放行后会追加模型提示；被拒命令不发给模型，避免把危险命令外泄给第三方接口：
+
+```bash
+... run.py check-cmd "display transceiver interface GigabitEthernet1/0/1 verbose"
+# {"safe": true, "reason": "只读查询命令，允许执行；模型提示：……", "sensitive": false}
+```
+
+模型只做推理与表述：**最终根因、风险等级、命令集合与放行结论仍由规则引擎决定**，模型输出不能改变 `safe`。
+
 ## 输入格式
 
 告警（`--alarms`，兼容裸数组或 `{"alarms":[...]}`，字段缺失会进 `audit.json` 的 rejected）：
@@ -125,10 +183,12 @@ start.bat check-cmd "display interface brief" --vendor huawei
 4. **时间窗与因果边是经验值**：`config/rules.json` 的 300s/60s 与约 40 条因果边需按现网调整；调整后跑 `selftest` 回归。
 5. **CPU 类单告警在 core/aggregation 角色上会被提升为「高」风险**（保守策略），若现网噪声大，改 `rules.json` 的 `risk` 或 `device_roles` 即可，不必改代码。
 6. 未提供 `business_map` 时报告明确写“业务/客户影响无法评估”，不会编造客户名。
+7. **模型侧是概率系统**：同一输入可能给出不同措辞；已用白名单字段、JSON 结构校验、证据原文子串校验把影响面压到“表述层”，但仍可能有遗漏。报告内命令不随模型变化（一律来自 `commands.json`），模型也无法把 `safe=false` 改成放行。每次调用都会产生网络请求与费用，告警量大时建议对 router/summarizer 先用规则版批量跑，仅对关注分组开模型。
 
 ## 扩展方式
 
 - 新增告警类型：在 `config/rules.json` 的 `fault_types` 加条目（`keywords` 支持 `re:` 前缀正则），再在 `causality` 声明因果边，无需改代码。
 - 新增厂商/命令：在 `config/commands.json` 的 `vendors.<厂商>.intents` 追加条目；安全校验会自动按该厂商首词白名单生效。
 - 新增回显解析：在 `nat/evidence.py` 增加 `_parse_xxx` 并登记到 `_parse_intent` 的 `parsers` 映射，保持“只摘取原文”原则。
+- 新增/切换模型：在 `config/models.json` 的 `providers` 加一家（`base_url` 需 OpenAI 兼容），再把 `roles` 里对应角色的 `primary`/`fallback` 指向它；Key 用环境变量 `NAT_<名字大写>_API_KEY` 注入，不需要改代码。
 - 接入真实采集器：把 `agent.run_agent(collector=...)` 的 collector 实现为调用你们平台/南向接口的函数即可（入参是本轮 `tool_calls`，出参是设备回显 JSON）；本仓库刻意不内置任何设备连接逻辑。
