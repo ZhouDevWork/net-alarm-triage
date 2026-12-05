@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,13 @@ from ..agents import safecheck_agent
 log = logging.getLogger("nat.web")
 
 MAX_COMMAND_LEN = 256
+
+#: 内置 provider：前端显示"内置"标记，仍允许改 Key/Base URL，但不提供一键删除
+BUILTIN_PROVIDERS = ("deepseek", "qwen", "kimi")
+
+#: 自定义 provider 标识：小写字母开头，2–32 位，只含字母/数字/下划线/连字符。
+#: 限制字符集是为了能安全映射到环境变量 NAT_<NAME>_API_KEY，并避免审计字段混乱。
+_PROVIDER_NAME_RE = re.compile(r"^[a-z][a-z0-9_\-]{1,31}$")
 
 
 @dataclass
@@ -179,6 +187,7 @@ def handle_models_get(settings: Settings) -> dict[str, Any]:
                 "base_url": cfg.base_url,
                 "has_key": bool(keys.get(name)),
                 "masked_key": secrets.mask_key(keys.get(name, "")),
+                "builtin": name in BUILTIN_PROVIDERS,
             }
         )
     roles = {
@@ -195,6 +204,34 @@ def handle_models_get(settings: Settings) -> dict[str, Any]:
         },
         "usable": any(keys.values()),
     }
+
+
+def _read_models_payload(settings: Settings) -> dict[str, Any]:
+    """读取 models.json 原文（保留 _comment 等自定义字段），失败转 ApiError。"""
+    try:
+        payload = json.loads(settings.models_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ApiError("模型注册表无法读取，未做修改", 500) from exc
+    if not isinstance(payload, dict):
+        raise ApiError("模型注册表格式错误，未做修改", 500)
+    return payload
+
+
+def _write_models_payload(settings: Settings, payload: dict[str, Any]) -> None:
+    """先整体校验再落盘：任何引用不存在的 provider 都不会写坏配置文件。"""
+    try:
+        llm.registry_from_payload(payload)
+    except llm.LLMError as exc:
+        raise ApiError(f"模型注册表不合法：{exc}") from exc
+    settings.models_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def _check_api_key(name: str, api_key: str) -> None:
+    """Key 的格式校验：不限制前缀，只挡空白与超长，避免被日志/JSON 撑爆。"""
+    if len(api_key) > 512 or any(ch.isspace() for ch in api_key):
+        raise ApiError(f"{name} 的 key 格式不合法（不允许空白，长度 ≤512）")
 
 
 def handle_models_save(payload: Any, settings: Settings) -> dict[str, Any]:
@@ -226,14 +263,79 @@ def handle_models_save(payload: Any, settings: Settings) -> dict[str, Any]:
             "masked": masked,
             "summary": secrets.summary(merged, list(registry.providers)),
         }
+    if action == "save_provider":
+        # 新增/编辑自定义模型服务：name 是稳定标识，base_url/model 才是可变的
+        name = str(body.get("name", "")).strip().lower()
+        if not _PROVIDER_NAME_RE.match(name):
+            raise ApiError("provider 标识只能是 2–32 位小写字母、数字、下划线或连字符，且以字母开头")
+        base_url = str(body.get("base_url", "")).strip()
+        if not base_url.startswith(("http://", "https://")):
+            raise ApiError("Base URL 必须以 http:// 或 https:// 开头")
+        model = str(body.get("model", "")).strip()
+        if not model:
+            raise ApiError("模型名不能为空")
+        label = str(body.get("label", "")).strip() or name
+        if len(label) > 40:
+            raise ApiError("显示名称过长（≤40 字）")
+        raw_temp = body.get("temperature")
+        temperature: float | None = None
+        if raw_temp not in (None, ""):
+            try:
+                temperature = float(raw_temp)
+            except (TypeError, ValueError):
+                raise ApiError("temperature 必须是数字") from None
+            if not 0 <= temperature <= 2:
+                raise ApiError("temperature 需在 0–2 之间")
+        api_key = str(body.get("api_key", "") or "").strip()
+        if api_key:
+            _check_api_key(name, api_key)  # 先校验 Key，避免配置已写、Key 写失败
+
+        current = _read_models_payload(settings)
+        providers = current.get("providers")
+        if not isinstance(providers, dict):
+            raise ApiError("模型注册表缺少 providers，未做修改", 500)
+        created = name not in providers
+        entry: dict[str, Any] = {"label": label, "base_url": base_url, "model": model}
+        if temperature is not None:
+            entry["temperature"] = temperature
+        providers[name] = entry
+        _write_models_payload(settings, current)
+        if api_key:
+            merged = secrets.load_secrets(settings.secrets_path)
+            merged[name] = api_key
+            secrets.save_secrets(merged, settings.secrets_path)
+        return {
+            "saved": name,
+            "created": created,
+            "label": label,
+            "has_key": api_key or name in secrets.load_secrets(settings.secrets_path),
+        }
+    if action == "delete_provider":
+        name = str(body.get("name", "")).strip().lower()
+        current = _read_models_payload(settings)
+        providers = current.get("providers") or {}
+        if name not in providers:
+            raise ApiError(f"provider 不存在：{name}")
+        roles = current.get("roles") or {}
+        used = [
+            role
+            for role, binding in roles.items()
+            if isinstance(binding, dict)
+            and (binding.get("primary") == name or binding.get("fallback") == name)
+        ]
+        if used:
+            raise ApiError(f"该模型正被角色 {'、'.join(sorted(used))} 使用，请先改绑其它模型")
+        providers.pop(name)
+        _write_models_payload(settings, current)
+        merged = secrets.load_secrets(settings.secrets_path)
+        if merged.pop(name, None) is not None:
+            secrets.save_secrets(merged, settings.secrets_path)
+        return {"deleted": name, "remaining": sorted(providers)}
     if action == "save_roles":
         raw = body.get("roles")
         if not isinstance(raw, dict) or not raw:
             raise ApiError("roles 必须是非空对象")
-        try:
-            current = json.loads(settings.models_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise ApiError("模型注册表无法读取，未做修改", 500) from exc
+        current = _read_models_payload(settings)
         if not isinstance(current.get("roles"), dict):
             raise ApiError("模型注册表缺少 roles，未做修改", 500)
         for role, binding in raw.items():
@@ -245,13 +347,7 @@ def handle_models_save(payload: Any, settings: Settings) -> dict[str, Any]:
                 "primary": str(binding.get("primary", "")).strip(),
                 "fallback": str(raw_fallback).strip() if raw_fallback else None,
             }
-        try:
-            llm.registry_from_payload(current)  # 先校验，失败不落盘
-        except llm.LLMError as exc:
-            raise ApiError(f"角色绑定不合法：{exc}") from exc
-        settings.models_path.write_text(
-            json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        _write_models_payload(settings, current)
         return {"saved": sorted(raw), "roles": current["roles"]}
     raise ApiError(f"不支持的 action：{action or '（空）'}")
 

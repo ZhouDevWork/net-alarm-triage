@@ -379,6 +379,17 @@ function renderProviders(data) {
     input.dataset.provider = p.name;
     inputCell.appendChild(input);
     tr.appendChild(inputCell);
+    // 自定义服务可以删除；内置三家只允许改 Key/配置，避免一键删掉默认链路
+    const opsCell = el("td");
+    if (p.builtin) {
+      opsCell.appendChild(el("span", "hint", "内置"));
+    } else {
+      const del = el("button", "ghost", "删除");
+      del.dataset.provider = p.name;
+      del.addEventListener("click", () => deleteProvider(p.name));
+      opsCell.appendChild(del);
+    }
+    tr.appendChild(opsCell);
     tbody.appendChild(tr);
   });
 }
@@ -436,6 +447,48 @@ $("btn-save-keys").addEventListener("click", async () => {
     setStatus(status, err.message, "bad");
   }
 });
+
+$("btn-save-provider").addEventListener("click", async () => {
+  const status = $("provider-status");
+  const body = {
+    action: "save_provider",
+    name: $("np-name").value.trim(),
+    label: $("np-label").value.trim(),
+    base_url: $("np-base-url").value.trim(),
+    model: $("np-model").value.trim(),
+    temperature: $("np-temperature").value.trim(),
+    api_key: $("np-api-key").value.trim(),
+  };
+  if (!body.name || !body.base_url || !body.model) {
+    setStatus(status, "标识名、Base URL、模型名都不能为空", "bad");
+    return;
+  }
+  try {
+    const data = await postJSON("/api/models", body);
+    setStatus(
+      status,
+      `已保存${data.created ? "新" : ""}模型服务：${data.saved}${data.has_key ? "（Key 已配置）" : "（未配置 Key）"}`,
+      "ok"
+    );
+    ["np-name", "np-label", "np-base-url", "np-model", "np-temperature", "np-api-key"].forEach(
+      (id) => ($(id).value = "")
+    );
+    loadModels();
+  } catch (err) {
+    setStatus(status, err.message, "bad");
+  }
+});
+
+async function deleteProvider(name) {
+  if (!window.confirm(`确定删除模型服务 ${name}？密钥文件中的对应 Key 也会一并删除。`)) return;
+  try {
+    const data = await postJSON("/api/models", { action: "delete_provider", name });
+    setStatus($("provider-status"), `已删除 ${data.deleted}，剩余：${data.remaining.join("、")}`, "ok");
+    loadModels();
+  } catch (err) {
+    setStatus($("provider-status"), err.message, "bad");
+  }
+}
 
 $("btn-save-roles").addEventListener("click", async () => {
   const status = $("roles-status");

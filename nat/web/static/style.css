@@ -277,3 +277,24 @@ td.mono, .mono { font-family: ui-monospace, Consolas, monospace; }
 
 .changelog ul { margin: .2rem 0 .6rem 1.2rem; }
 .changelog li { line-height: 1.65; color: #374151; }
+
+/* 自定义模型服务表单（v26.1.1） */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.form-grid label.wide { grid-column: 1 / -1; }
+.form-grid input { width: 100%; }
+
+@media (max-width: 720px) {
+  .form-grid { grid-template-columns: 1fr; }
+}

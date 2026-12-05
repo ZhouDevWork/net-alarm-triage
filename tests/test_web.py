@@ -16,6 +16,7 @@ import urllib.request
 from argparse import Namespace
 from pathlib import Path
 
+from nat import __version__
 from nat.web import Settings, make_server
 from tests import ROOT
 
@@ -304,8 +305,11 @@ class CollectApiTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        # 注册表也复制到临时目录：用例会新增/删除自定义 provider，不能改动仓库配置
+        cls.models = cls.tmp / "models.json"
+        shutil.copy(ROOT / "config" / "models.json", cls.models)
         cls.settings = Settings(
-            models_path=ROOT / "config" / "models.json",
+            models_path=cls.models,
             secrets_path=cls.tmp / "secrets.local.json",
             inventory_path=cls.inventory,
             changelog_path=ROOT / "CHANGELOG.md",
@@ -336,13 +340,81 @@ class CollectApiTest(unittest.TestCase):
     def test_version(self):
         status, data = self.request("/api/version")
         self.assertEqual(status, 200)
-        self.assertEqual(data["version"], "26.1")
+        self.assertEqual(data["version"], __version__)
 
     def test_changelog(self):
         status, data = self.request("/api/changelog")
         self.assertEqual(status, 200)
         self.assertIn("v26.1", data["text"])
-        self.assertEqual(data["version"], "26.1")
+        self.assertEqual(data["version"], __version__)
+
+
+    # ---- 自定义模型服务（v26.1.1） ----
+
+    def test_save_custom_provider_and_key(self):
+        status, data = self.request(
+            "/api/models",
+            {
+                "action": "save_provider",
+                "name": "my-gateway",
+                "label": "自建网关",
+                "base_url": "https://gateway.example.com/v1",
+                "model": "deepseek-v4.1-flash",
+                "temperature": 0.3,
+                "api_key": "sk-test-1234567890",
+            },
+        )
+        self.assertEqual(status, 200, data)
+        self.assertTrue(data["created"])
+        self.assertTrue(data["has_key"])
+        _, models = self.request("/api/models")
+        entry = next(p for p in models["providers"] if p["name"] == "my-gateway")
+        self.assertEqual(entry["model"], "deepseek-v4.1-flash")
+        self.assertFalse(entry["builtin"])
+        self.assertTrue(entry["has_key"])
+        # 接口只能回脱敏值，不能出现原文
+        self.assertNotIn("sk-test-1234567890", json.dumps(models))
+        stored = json.loads(self.settings.secrets_path.read_text(encoding="utf-8"))
+        self.assertEqual(stored["providers"]["my-gateway"]["api_key"], "sk-test-1234567890")
+
+    def test_save_provider_rejects_bad_input(self):
+        cases = [
+            {"name": "Bad Name", "base_url": "https://x.example/v1", "model": "m"},
+            {"name": "ok-name", "base_url": "ftp://x.example", "model": "m"},
+            {"name": "ok-name", "base_url": "https://x.example/v1", "model": ""},
+            {"name": "ok-name", "base_url": "https://x.example/v1", "model": "m", "temperature": "hot"},
+            {"name": "ok-name", "base_url": "https://x.example/v1", "model": "m", "temperature": 9},
+        ]
+        for body in cases:
+            with self.subTest(body=body):
+                status, data = self.request("/api/models", {"action": "save_provider", **body})
+                self.assertEqual(status, 400, data)
+                self.assertIn("error", data)
+
+    def test_delete_provider_in_use_is_refused(self):
+        # deepseek 默认是 router/analyzer 的主模型，必须先改绑才能删
+        status, data = self.request("/api/models", {"action": "delete_provider", "name": "deepseek"})
+        self.assertEqual(status, 400, data)
+        self.assertIn("角色", data["error"])
+
+    def test_delete_custom_provider_removes_key(self):
+        self.request(
+            "/api/models",
+            {
+                "action": "save_provider",
+                "name": "tmp-provider",
+                "base_url": "https://tmp.example/v1",
+                "model": "m",
+                "api_key": "sk-tmp-key",
+            },
+        )
+        status, data = self.request("/api/models", {"action": "delete_provider", "name": "tmp-provider"})
+        self.assertEqual(status, 200, data)
+        self.assertNotIn("tmp-provider", data["remaining"])
+        _, models = self.request("/api/models")
+        self.assertNotIn("tmp-provider", [p["name"] for p in models["providers"]])
+        stored = json.loads(self.settings.secrets_path.read_text(encoding="utf-8"))
+        self.assertNotIn("tmp-provider", stored["providers"])
 
     def test_inventory_masks_password(self):
         status, data = self.request("/api/inventory")

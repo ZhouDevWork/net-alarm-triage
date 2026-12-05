@@ -34,6 +34,9 @@ python run.py route --alarms samples/alarms.json
   `temperature` 可选，部分模型只接受特定值（如 `kimi-k3.1-pro` 仅 0/1.0），
   按 provider 覆盖后，`nat/llm.py` 会用它替代全局默认值；设为 `null` 则不发送该字段。
 - `roles`：`router/analyzer/summarizer/safecheck → {primary, fallback}`；
+- **自定义模型服务**：页面「模型设置 → 新增自定义模型服务」会向 `providers` 追加条目，名字限小写字母/数字/`_`/`-`
+  （2–32 位），Base URL 必须是 http(s)；保存前会用 `nat/llm.registry_from_payload()` 整体校验，引用不存在的 provider 会拒绝落盘；
+  删除时若仍被任一角色引用会拒绝，需先在页面改绑。
 - `defaults`：`timeout_seconds`、`retries`、`temperature`。慢模型（如 `qwen3.8-max-0902`
   单组分析 45–89s）需要把 `timeout_seconds` 放大，否则会超时降级。
 - 临时改指向（如统一走聚合网关）可用环境变量，不必改文件：

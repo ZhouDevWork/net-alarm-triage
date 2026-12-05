@@ -1,4 +1,4 @@
-# 网络告警多 Agent 排查流水线（Python 标准库实现）**v26.1**
+# 网络告警多 Agent 排查流水线（Python 标准库实现）**v26.1.1**
 
 把四段提示词（调度路由 / 根因推理 / 报告摘要 / 命令安全校验）落成**只读**的 Python 程序。
 
@@ -40,7 +40,7 @@ net-alarm-triage/
 ├── 演示-连接设备与使用.md   # 演示稿：离线样例 / 真实设备采集两条路径
 ├── config/                 # rules / commands / models / devices 清单，详见 config/README.md
 ├── samples/                # 样例数据（5 条告警 + 回显），详见 samples/README.md
-├── tests/                  # unittest（169 项，全离线），详见 tests/README.md
+├── tests/                  # unittest（173 项，全离线），详见 tests/README.md
 ├── dist/                   # 打包产物（git 忽略）
 ├── logs/                   # 运行日志（git 忽略）
 └── out/                    # 样例运行产物（可删除重建）
@@ -55,7 +55,7 @@ cd "D:/Program Files (x86)/Agent/net-alarm-triage"
 "/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py selftest
 ```
 
-期望末行：`OK`（169 个用例通过，约 3s，全部离线；采集用例用 FakeTransport，不触网）。
+期望末行：`OK`（173 个用例通过，约 3s，全部离线；采集用例用 FakeTransport，不触网）。
 
 Windows 双击或命令行启动（自动定位 `.venv`、`py -3`、`python`）：
 
@@ -114,6 +114,8 @@ start.bat check-cmd "display interface brief" --vendor huawei
 每个角色先跑规则基线，再由模型增强；缺 Key、调用失败、输出不合规都自动回退规则版，主流程不中断。
 
 模型与角色绑定在 `config/models.json`（只存 `base_url`/`model`，**不存 Key**）。
+除内置三家外，页面「模型设置 → 新增自定义模型服务」可填写标识名 / Base URL / 模型名 / temperature / Key，
+保存后即可在角色绑定里选为主模型或备选；自定义服务可删除（正被角色引用时拒绝删除），内置三家只标记「内置」。
 默认三家统一走阿里云百炼**工作空间专属**端点
 `https://ws-rb4n4khb4769gvvz.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，
 同一把 `sk-ws-` 工作空间 Key 即可访问 deepseek / qwen / kimi 三个模型族
@@ -205,7 +207,8 @@ NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek
 - `--port 8766` 换端口；`--host` 只接受 `127.0.0.1` / `localhost` / `::1`，其它地址直接拒绝启动
   （避免把告警与设备回显暴露到办公网）。
 - 四个入口：**故障分析**（上传 alarms / meta / devices，或一键载入内置样例）、**命令校验**、
-  **模型设置**（脱敏展示 Key、保存 Key 到 `config/secrets.local.json`、调整角色主/备绑定）、**自检**。
+  **模型设置**（脱敏展示 Key、保存 Key 到 `config/secrets.local.json`、调整角色主/备绑定、
+  **新增自定义 OpenAI 兼容模型服务**并可直接绑定到任一角色）、**自检**。
 - 分析结果支持**复制**与**下载**：每个分组可复制简报/完整报告，也可「下载 TXT」（简报+报告）
   或「下载 JSON」（该分组的结构化结果）；结论卡右上角「下载全部分析结果 JSON」导出完整结果
   （含分组、简报、报告、审计与模型来源）。下载全部在浏览器本地生成，不上传、不落服务器。
