@@ -1,0 +1,31 @@
+{
+  "_comment": "模型注册表：只存 provider 元信息与角色绑定，禁止写入任何 api_key。密钥走环境变量 NAT_<PROVIDER>_API_KEY 或 config/secrets.local.json。",
+  "defaults": {
+    "timeout_seconds": 25,
+    "retries": 1,
+    "temperature": 0.2
+  },
+  "providers": {
+    "deepseek": {
+      "label": "DeepSeek",
+      "base_url": "https://api.deepseek.com/v1",
+      "model": "deepseek-chat"
+    },
+    "qwen": {
+      "label": "Qwen（通义千问）",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "model": "qwen-plus"
+    },
+    "kimi": {
+      "label": "Kimi（Moonshot）",
+      "base_url": "https://api.moonshot.cn/v1",
+      "model": "moonshot-v1-8k"
+    }
+  },
+  "roles": {
+    "router": {"primary": "qwen", "fallback": "deepseek"},
+    "analyzer": {"primary": "deepseek", "fallback": "qwen"},
+    "summarizer": {"primary": "qwen", "fallback": "kimi"},
+    "safecheck": {"primary": "kimi", "fallback": "deepseek"}
+  }
+}
