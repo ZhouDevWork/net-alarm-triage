@@ -28,25 +28,45 @@
       <div class="card">
         <h2>1. 上传告警与证据</h2>
         <p class="hint">仅接受 .json；文件只在本次分析中解析，不落盘。缺少 meta / devices 时，报告会明确写出证据缺口。</p>
-        <div class="upload-grid">
-          <label class="upload">
-            <span>告警文件（必填）</span>
-            <input type="file" id="file-alarms" accept=".json,application/json">
+        <div class="file-boxes">
+          <div class="file-box" id="box-alarms">
+            <div class="file-box-head">
+              <span class="file-box-title">告警文件（必填）</span>
+              <button type="button" class="del" id="del-alarms" title="移除已选文件" hidden>删除</button>
+            </div>
             <em id="name-alarms">未选择</em>
-          </label>
-          <label class="upload">
-            <span>元数据文件（可选）</span>
-            <input type="file" id="file-meta" accept=".json,application/json">
+            <label class="file-pick">
+              <input type="file" id="file-alarms" accept=".json,application/json">
+              <span>选择文件</span>
+            </label>
+          </div>
+          <div class="file-box" id="box-meta">
+            <div class="file-box-head">
+              <span class="file-box-title">元数据文件（可选）</span>
+              <button type="button" class="del" id="del-meta" title="移除已选文件" hidden>删除</button>
+            </div>
             <em id="name-meta">未选择</em>
-          </label>
-          <label class="upload">
-            <span>设备回显文件（可选）</span>
-            <input type="file" id="file-devices" accept=".json,application/json">
+            <label class="file-pick">
+              <input type="file" id="file-meta" accept=".json,application/json">
+              <span>选择文件</span>
+            </label>
+          </div>
+          <div class="file-box" id="box-devices">
+            <div class="file-box-head">
+              <span class="file-box-title">设备回显文件（可选）</span>
+              <button type="button" class="del" id="del-devices" title="移除已选文件" hidden>删除</button>
+            </div>
             <em id="name-devices">未选择</em>
-          </label>
+            <label class="file-pick">
+              <input type="file" id="file-devices" accept=".json,application/json">
+              <span>选择文件</span>
+            </label>
+          </div>
         </div>
+        <p id="file-summary" class="hint">尚未载入任何文件（至少需要告警文件）</p>
         <div class="actions">
           <button id="btn-sample" class="ghost">载入内置样例</button>
+          <button id="btn-clear-files" class="ghost">全部清空</button>
           <button id="btn-analyze" class="primary">开始分析</button>
           <span id="analyze-status" class="status"></span>
         </div>

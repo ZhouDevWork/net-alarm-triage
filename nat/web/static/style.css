@@ -84,25 +84,50 @@ main { max-width: 1180px; margin: 24px auto 48px; padding: 0 20px; }
 
 .hint { color: var(--muted); font-size: 13px; margin: 4px 0 14px; }
 
-.upload-grid {
+.file-boxes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 12px;
 }
 
-.upload {
-  border: 1px dashed var(--line);
+.file-box {
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   background: var(--code);
+  transition: border-color .15s;
+}
+.file-box.loaded { border-color: var(--brand); background: var(--card); }
+
+.file-box-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.file-box-title { font-size: 13px; color: var(--muted); }
+.file-box em { font-style: normal; font-size: 12px; color: var(--brand); word-break: break-all; min-height: 18px; }
+
+.file-box .del {
+  padding: 2px 10px;
+  font-size: 12px;
+  border-radius: 6px;
+  border-color: #d9b3b3;
+  color: #a33;
+  background: transparent;
+}
+.file-box .del:hover { background: #fbeeee; }
+
+.file-pick { align-self: flex-start; }
+.file-pick input[type="file"] { display: none; }
+.file-pick span {
+  display: inline-block;
+  padding: 6px 14px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
   cursor: pointer;
 }
-.upload span { font-size: 13px; color: var(--muted); }
-.upload em { font-style: normal; font-size: 12px; color: var(--brand); word-break: break-all; }
-.upload input[type="file"] { font-size: 12px; }
+.file-pick span:hover { border-color: var(--brand); color: var(--brand); }
 
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
 

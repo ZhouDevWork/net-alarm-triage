@@ -53,42 +53,91 @@ document.querySelectorAll(".tab").forEach((tab) => {
 
 /* ---------- 文件读取 ---------- */
 
+// 每个槽位存 {data, name}；三个文件是"盒子"，各自带一个删除按钮，
+// 可以单独移除某个文件，避免旧文件残留到下一次分析。
 const fileState = { alarms: null, meta: null, devices: null };
+const FILE_SLOTS = [
+  { key: "alarms", label: "告警", input: "file-alarms", name: "name-alarms", box: "box-alarms", del: "del-alarms" },
+  { key: "meta", label: "元数据", input: "file-meta", name: "name-meta", box: "box-meta", del: "del-meta" },
+  { key: "devices", label: "设备回显", input: "file-devices", name: "name-devices", box: "box-devices", del: "del-devices" },
+];
 
-function bindFile(inputId, nameId, key) {
-  $(inputId).addEventListener("change", async (event) => {
+function refreshFileSummary() {
+  const loaded = FILE_SLOTS.filter((slot) => fileState[slot.key]);
+  FILE_SLOTS.forEach((slot) => {
+    const filled = Boolean(fileState[slot.key]);
+    $(slot.del).hidden = !filled;
+    $(slot.box).classList.toggle("loaded", filled);
+  });
+  $("file-summary").textContent = loaded.length
+    ? `已载入 ${loaded.map((slot) => `${slot.label}：${fileState[slot.key].name}`).join("；")}`
+    : "尚未载入任何文件（至少需要告警文件）";
+}
+
+// keep 为空表示只清空某个槽位；不传则三个槽位全清。
+function resetFiles(message, keep) {
+  FILE_SLOTS.filter((slot) => slot.key !== keep).forEach((slot) => {
+    $(slot.input).value = "";
+    $(slot.name).textContent = "未选择";
+    fileState[slot.key] = null;
+  });
+  refreshFileSummary();
+  if (message) setStatus($("analyze-status"), message, "ok");
+}
+
+function bindFile(slot) {
+  $(slot.input).addEventListener("change", async (event) => {
     const file = event.target.files[0];
     if (!file) return;
     try {
       if (!file.name.toLowerCase().endsWith(".json")) throw new Error("只接受 .json 文件");
       if (file.size > 5 * 1024 * 1024) throw new Error("文件超过 5 MB");
       const text = await file.text();
-      fileState[key] = JSON.parse(text);
-      $(nameId).textContent = `${file.name}（${new Blob([text]).size} 字节）`;
+      // 选择新文件直接覆盖该槽位，不会与上一次的文件叠加。
+      fileState[slot.key] = { data: JSON.parse(text), name: `${file.name}（${file.size} 字节）` };
+      $(slot.name).textContent = fileState[slot.key].name;
+      refreshFileSummary();
+      setStatus($("analyze-status"), `已载入 ${file.name}`, "ok");
     } catch (err) {
-      fileState[key] = null;
-      $(nameId).textContent = "解析失败";
-      setStatus($("analyze-status"), err.message, "bad");
+      fileState[slot.key] = null;
+      $(slot.name).textContent = "解析失败";
       event.target.value = "";
+      refreshFileSummary();
+      setStatus($("analyze-status"), err.message, "bad");
     }
+  });
+
+  // 单个文件的删除按钮：只清掉这个槽位，其它已选文件不受影响。
+  $(slot.del).addEventListener("click", () => {
+    resetFiles(`已移除${slot.label}文件`, slot.key);
+    setStatus($("analyze-status"), `已移除${slot.label}文件`, "ok");
   });
 }
 
-bindFile("file-alarms", "name-alarms", "alarms");
-bindFile("file-meta", "name-meta", "meta");
-bindFile("file-devices", "name-devices", "devices");
+FILE_SLOTS.forEach(bindFile);
+
+$("btn-clear-files").addEventListener("click", () => {
+  resetFiles();
+  setStatus($("analyze-status"), "已清空全部文件", "ok");
+  $("analyze-result").hidden = true;
+  $("summary-list").innerHTML = "";
+  $("groups").innerHTML = "";
+  $("audit-view").textContent = "";
+});
+
+refreshFileSummary();
 
 /* ---------- 分析 ---------- */
 
 $("btn-sample").addEventListener("click", async () => {
   try {
     const sample = await getJSON("/api/sample");
-    fileState.alarms = sample.alarms;
-    fileState.meta = sample.meta;
-    fileState.devices = sample.devices;
-    $("name-alarms").textContent = "内置样例";
-    $("name-meta").textContent = "内置样例";
-    $("name-devices").textContent = "内置样例";
+    FILE_SLOTS.forEach((slot) => {
+      $(slot.input).value = "";
+      $(slot.name).textContent = "内置样例";
+      fileState[slot.key] = { data: sample[slot.key], name: "内置样例" };
+    });
+    refreshFileSummary();
     setStatus($("analyze-status"), "样例已载入", "ok");
   } catch (err) {
     setStatus($("analyze-status"), err.message, "bad");
@@ -105,12 +154,15 @@ $("btn-analyze").addEventListener("click", async () => {
   $("btn-analyze").disabled = true;
   try {
     const data = await postJSON("/api/analyze", {
-      alarms: fileState.alarms,
-      meta: fileState.meta,
-      devices: fileState.devices,
+      alarms: fileState.alarms.data,
+      meta: fileState.meta ? fileState.meta.data : null,
+      devices: fileState.devices ? fileState.devices.data : null,
     });
     renderAnalyze(data);
-    setStatus(status, `完成：${data.groups.length} 个分组`, "ok");
+    // 分析完成后立即清空文件选择：结果仍在页面下方保留，
+    // 但下一次分析必须重新选文件，杜绝"上一次的文件混进这一次"。
+    resetFiles();
+    setStatus(status, `完成：${data.groups.length} 个分组（已清空文件选择，可分析下一批）`, "ok");
   } catch (err) {
     setStatus(status, err.message, "bad");
   } finally {

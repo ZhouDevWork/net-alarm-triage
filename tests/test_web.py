@@ -85,6 +85,21 @@ class WebApiTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertTrue(body)
 
+    def test_file_boxes_have_delete_button(self):
+        # 上传区是"文件盒子 + 删除按钮"，且分析后会自动清空选择（防重复/混用）
+        status, body, _ = self.request("/")
+        self.assertEqual(status, 200)
+        html = body.decode("utf-8")
+        for marker in ('class="file-box"', 'id="del-alarms"', 'id="del-meta"',
+                       'id="del-devices"', 'id="btn-clear-files"'):
+            self.assertIn(marker, html)
+
+        status, body, _ = self.request("/static/app.js")
+        js = body.decode("utf-8")
+        self.assertIn("function resetFiles", js)
+        self.assertIn("已清空文件选择", js)
+        self.assertIn("已移除", js)
+
     def test_static_traversal_rejected(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.request("/static/../run.py")

@@ -198,6 +198,9 @@ NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek
   （避免把告警与设备回显暴露到办公网）。
 - 四个入口：**故障分析**（上传 alarms / meta / devices，或一键载入内置样例）、**命令校验**、
   **模型设置**（脱敏展示 Key、保存 Key 到 `config/secrets.local.json`、调整角色主/备绑定）、**自检**。
+- 三个文件各自是一个"文件盒子"：载入后显示文件名，盒子右上角的**删除**按钮只移除该文件，
+  底部「全部清空」一次清空三个；分析成功后自动清空全部文件选择（结果仍保留在页面下方），
+  这样下一次分析必须重新选文件，不会把上一批文件偷偷带进来。
 - 安全边界：请求体 ≤5MB、仅接受 `.json`、CSP `default-src 'self'`（无外链/内联脚本）、
   静态文件路径穿越返回 404、错误统一中文且不暴露堆栈与绝对路径。
 - Key 保存走与 CLI 相同的 `nat/secrets.py`：文件已被 `.gitignore` 忽略，页面与响应只返回脱敏值。
