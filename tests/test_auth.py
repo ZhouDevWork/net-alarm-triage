@@ -78,6 +78,9 @@ class AuthApiTest(unittest.TestCase):
         )
         if payload is not None:
             req.add_header("Content-Type", "application/json")
+        # 服务端是 HTTP/1.0（响应后关连接）；显式要求关闭，避免 urllib 复用
+        # 已被服务端断开的连接导致 Windows 上偶发 WinError 10053。
+        req.add_header("Connection", "close")
         if cookie:
             req.add_header("Cookie", cookie)
         try:

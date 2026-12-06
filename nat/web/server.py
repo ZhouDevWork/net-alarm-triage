@@ -147,8 +147,27 @@ def _handler_class(settings: Settings) -> type[BaseHTTPRequestHandler]:
         def _authenticated(self) -> bool:
             return settings.auth.is_valid(self._cookie_token())
 
+        def _discard_body(self) -> None:
+            """返回错误前把请求体读掉。
+
+            Windows 上未读的请求体随连接关闭会触发 RST，客户端拿到的是
+            ConnectionAborted 而不是 401 响应；这里按 Content-Length 有界丢弃。
+            """
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return
+            remaining = min(length, MAX_BODY) if length > 0 else 0
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+
         def _require_auth(self) -> None:
             if not self._authenticated():
+                # 先读掉请求体，避免客户端收到 RST 而非 401 JSON
+                self._discard_body()
                 raise ApiError("未登录或会话已过期，请先登录", 401)
 
         # ---------- 路由 ----------
@@ -218,6 +237,7 @@ def _handler_class(settings: Settings) -> type[BaseHTTPRequestHandler]:
             }
             handler = routes.get(path)
             if handler is None:
+                self._discard_body()
                 self._fail(HTTPStatus.NOT_FOUND, "接口不存在")
                 return
             try:
@@ -249,6 +269,8 @@ def _handler_class(settings: Settings) -> type[BaseHTTPRequestHandler]:
                 self._fail(HTTPStatus.INTERNAL_SERVER_ERROR, "服务器内部错误，请查看后端日志")
 
         def _handle_logout(self) -> None:
+            # 注销不需要请求体，但必须先读掉，避免未读 body 触发 RST
+            self._discard_body()
             token = self._cookie_token()
             settings.auth.revoke(token)
             self._send_json(

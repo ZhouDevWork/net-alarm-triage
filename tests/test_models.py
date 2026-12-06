@@ -188,6 +188,36 @@ class ExtractAlarmItemsTest(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["alarm_id"], "a1")
 
+    def test_alarm_id_map(self):
+        """合并导出里 alarms 常是「ID → 告警对象」字典，不能当成未知结构。"""
+        items = models.extract_alarm_items(
+            {
+                "alarms": {
+                    "a1": {"alarm_id": "a1", "title": "接口 Down", "device_name": "SW1"},
+                    "a2": {"alarm_id": "a2", "title": "光模块异常", "device_name": "SW2"},
+                }
+            }
+        )
+        self.assertEqual([item["alarm_id"] for item in items], ["a1", "a2"])
+
+    def test_combined_payload_uses_alarm_map(self):
+        """一个文件同时含 alarms/meta/devices 时，取 alarms 里的告警。"""
+        payload = {
+            "alarms": {
+                "a1": {"alarm_id": "a1", "title": "接口 Down", "severity": "critical"},
+            },
+            "meta": {"device_roles": {"SW1": "access"}},
+            "devices": {"SW1": {"collection_status": "ok"}},
+        }
+        items = models.extract_alarm_items(payload)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["alarm_id"], "a1")
+
+    def test_meta_alarm_map_is_not_mistaken_for_alarms(self):
+        """meta.alarms 里的厂商映射不是告警，不能误判。"""
+        with self.assertRaises(models.InputError):
+            models.extract_alarm_items({"alarms": {"a1": {"vendor": "huawei"}}})
+
     def test_unrecognized_object_reports_shape(self):
         with self.assertRaises(models.InputError) as ctx:
             models.extract_alarm_items({"total": 3, "page": 1, "items_total": 3})

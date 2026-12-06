@@ -56,9 +56,9 @@ if errorlevel 1 goto build_failed
 
 echo.
 echo 完成：dist\网络告警根因分析Agent.exe
-echo 把 exe 与 config\、samples\ 放在同一目录即可双击启动。
+echo 把 exe 放到任意可写目录双击启动即可（首次启动会自动生成 config\）。
 echo 提示：exe 内不含任何 Key 或设备密码；首次启动请用控制台/日志中的随机密码登录，
-并到「模型设置」填写自己的 API Key。
+echo 并到「模型设置」填写自己的 API Key。
 pause
 exit /b 0
 

@@ -259,6 +259,16 @@ def _looks_like_alarm(obj: dict) -> bool:
     )
 
 
+def _alarm_map_values(obj: dict) -> list[Any] | None:
+    """识别「告警 ID → 告警对象」字典；全部值都是告警时才认定，避免误吞 meta。"""
+    if not obj:
+        return None
+    values = list(obj.values())
+    if not all(isinstance(value, dict) and _looks_like_alarm(value) for value in values):
+        return None
+    return values
+
+
 def _shape_of(payload: Any) -> str:
     """描述收到的结构，供报错时指出"到底哪不对"，避免用户只能猜。"""
     if isinstance(payload, dict):
@@ -289,10 +299,16 @@ def extract_alarm_items(payload: Any, depth: int = 0) -> list[Any]:
         if isinstance(value, list):
             return value
         if isinstance(value, dict) and depth < 2:
+            mapped = _alarm_map_values(value)
+            if mapped is not None:
+                return mapped
             try:
                 return extract_alarm_items(value, depth + 1)
             except InputError:
                 continue  # 这一层不是数组，继续尝试其它键
+    mapped = _alarm_map_values(payload)
+    if mapped is not None:
+        return mapped
     if _looks_like_alarm(payload):
         return [payload]  # 单条告警直接当成一条
     raise InputError(

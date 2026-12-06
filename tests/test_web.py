@@ -86,6 +86,9 @@ class WebApiTest(unittest.TestCase):
                                      method=method or ("POST" if data is not None else "GET"))
         for key, value in (headers or {}).items():
             req.add_header(key, value)
+        # 服务端 HTTP/1.0，响应后关闭连接；显式要求关闭，避免复用陈旧连接时
+        # Windows 偶发 WinError 10053。
+        req.add_header("Connection", "close")
         if payload is not None:
             req.add_header("Content-Type", "application/json")
         # 登录接口本身不带旧 Cookie；其它请求默认携带已登录会话。

@@ -126,6 +126,26 @@ function resetFiles(message, keep) {
   if (message) setStatus($("analyze-status"), message, "ok");
 }
 
+function slotByKey(key) {
+  return FILE_SLOTS.find((slot) => slot.key === key);
+}
+
+function markSlot(slot, data, name) {
+  fileState[slot.key] = { data, name };
+  $(slot.name).textContent = name;
+}
+
+// 兼容"一个文件包含 alarms/meta/devices"的导出包：
+// 在告警槽位选择合并文件时，把另外两段自动填到对应槽位；已手选的文件不覆盖。
+function splitCombinedPayload(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  if (!Object.prototype.hasOwnProperty.call(payload, "alarms")) return null;
+  if (!["meta", "devices"].some((key) => Object.prototype.hasOwnProperty.call(payload, key))) {
+    return null;
+  }
+  return { alarms: payload.alarms, meta: payload.meta, devices: payload.devices };
+}
+
 function bindFile(slot) {
   $(slot.input).addEventListener("change", async (event) => {
     const file = event.target.files[0];
@@ -134,11 +154,27 @@ function bindFile(slot) {
       if (!file.name.toLowerCase().endsWith(".json")) throw new Error("只接受 .json 文件");
       if (file.size > 5 * 1024 * 1024) throw new Error("文件超过 5 MB");
       const text = await file.text();
+      const fileName = `${file.name}（${file.size} 字节）`;
+      let data = JSON.parse(text);
+      let note = `已载入 ${file.name}`;
       // 选择新文件直接覆盖该槽位，不会与上一次的文件叠加。
-      fileState[slot.key] = { data: JSON.parse(text), name: `${file.name}（${file.size} 字节）` };
-      $(slot.name).textContent = fileState[slot.key].name;
+      if (slot.key === "alarms") {
+        const combined = splitCombinedPayload(data);
+        if (combined) {
+          data = combined.alarms;
+          const filled = ["告警"];
+          ["meta", "devices"].forEach((key) => {
+            if (!combined[key] || fileState[key]) return;
+            const target = slotByKey(key);
+            markSlot(target, combined[key], `${file.name} · ${key}`);
+            filled.push(target.label);
+          });
+          note = `已从合并文件拆分：${filled.join(" / ")}`;
+        }
+      }
+      markSlot(slot, data, fileName);
       refreshFileSummary();
-      setStatus($("analyze-status"), `已载入 ${file.name}`, "ok");
+      setStatus($("analyze-status"), note, "ok");
     } catch (err) {
       fileState[slot.key] = null;
       $(slot.name).textContent = "解析失败";

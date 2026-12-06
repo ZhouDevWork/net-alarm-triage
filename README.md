@@ -1,4 +1,4 @@
-# 网络告警多 Agent 排查流水线（Python 标准库实现）**v27.0.0**
+# 网络告警多 Agent 排查流水线（Python 标准库实现）**v27.0.1**
 
 把四段提示词（调度路由 / 根因推理 / 报告摘要 / 命令安全校验）落成**只读**的 Python 程序。
 
@@ -7,7 +7,7 @@
 - v27.0.0 起 WebUI 需要**本机登录**才能使用，发布包不含任何 API Key，未配置 Key 时走规则引擎；
 - 任何模式下都不写设备配置、不保存配置、不执行重启/删除/ACL 变更；模型只能补充措辞与根因猜想，不能改变放行结论。
 
-源码仓库：<https://github.com/ZhouDevWork/net-alarm-triage>（公开，含 v27.0.0 的 Windows 单文件 exe）。
+源码仓库：<https://github.com/ZhouDevWork/net-alarm-triage>（公开，含 v27.0.1 的 Windows 单文件 exe）。
 
 版本历史见 [CHANGELOG.md](CHANGELOG.md)；v27.0.0 的完整改动与升级/回滚步骤见
 [docs/v27.0.0-变更说明.md](docs/v27.0.0-变更说明.md)；第一次上手请照着
@@ -262,6 +262,9 @@ NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek
 - 三个文件各自是一个"文件盒子"：载入后显示文件名，盒子右上角的**删除**按钮只移除该文件，
   底部「全部清空」一次清空三个；分析成功后自动清空全部文件选择（结果仍保留在页面下方），
   这样下一次分析必须重新选文件，不会把上一批文件偷偷带进来。
+- 若所选 JSON 同时包含 `alarms`、`meta`、`devices` 三段（导出工具常见的合并格式），
+  在「告警文件」盒子载入时会**自动拆分**并填入另外两个盒子（已手选的文件不覆盖），
+  页面状态栏会提示"已从合并文件拆分"；告警也可以是「ID → 告警对象」的字典形式。
 - 安全边界：请求体 ≤5MB、仅接受 `.json`、CSP `default-src 'self'`（无外链/内联脚本）、
   静态文件路径穿越返回 404、错误统一中文且不暴露堆栈与绝对路径。
 - Key 保存走与 CLI 相同的 `nat/secrets.py`：文件已被 `.gitignore` 忽略，页面与响应只返回脱敏值。
