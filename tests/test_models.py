@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 from datetime import timezone
 
+from nat import models
 from nat.models import (
     InputError,
     extract_interface,
@@ -43,9 +44,14 @@ class ParseAlarmsTest(unittest.TestCase):
             self.assertEqual(alarms[0].alarm_id, "alarm-001")
 
     def test_rejects_bad_container_shape(self):
-        for payload in ({"items": []}, "x", {"alarms": {}}, 42):
+        # items 是真的网管导出键，现在会被识别成空数组（见 ExtractAlarmItemsTest）
+        for payload in ("x", {"alarms": {}}, 42, {"alarms": "nope"}):
             with self.assertRaises(InputError):
                 parse_alarms(payload)
+
+    def test_empty_items_wrapper_is_valid_empty_list(self):
+        alarms, rejected = parse_alarms({"items": []})
+        self.assertEqual((alarms, rejected), ([], []))
 
     def test_missing_alarm_id_is_generated_and_flagged(self):
         raw = raw_alarm()
@@ -154,6 +160,44 @@ class ParseMetaTest(unittest.TestCase):
             parse_meta([1, 2])
         with self.assertRaises(InputError):
             parse_meta({"device_roles": ["Core-SW-01"]})
+
+
+class ExtractAlarmItemsTest(unittest.TestCase):
+    """告警数组的归一化：各家网管导出的包装形状都要能吃下。"""
+
+    def test_plain_list(self):
+        items = models.extract_alarm_items([{"alarm_id": "a1"}])
+        self.assertEqual(len(items), 1)
+
+    def test_data_wrapper(self):
+        items = models.extract_alarm_items({"data": [{"alarm_id": "a1"}, {"alarm_id": "a2"}]})
+        self.assertEqual(len(items), 2)
+
+    def test_nested_data_alarms(self):
+        items = models.extract_alarm_items({"data": {"alarms": [{"alarm_id": "a1"}]}})
+        self.assertEqual(len(items), 1)
+
+    def test_alarm_list_alias(self):
+        items = models.extract_alarm_items({"alarm_list": [1, 2, 3]})
+        self.assertEqual(items, [1, 2, 3])
+
+    def test_single_alarm_object(self):
+        items = models.extract_alarm_items(
+            {"alarm_id": "a1", "title": "接口 Down", "device_name": "SW1"}
+        )
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["alarm_id"], "a1")
+
+    def test_unrecognized_object_reports_shape(self):
+        with self.assertRaises(models.InputError) as ctx:
+            models.extract_alarm_items({"total": 3, "page": 1, "items_total": 3})
+        message = str(ctx.exception)
+        self.assertIn("total", message)   # 报错要带收到的键名，用户才知道哪不对
+        self.assertIn("page", message)
+
+    def test_scalar_rejected(self):
+        with self.assertRaises(models.InputError):
+            models.extract_alarm_items("alarms.json")
 
 
 if __name__ == "__main__":

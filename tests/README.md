@@ -10,7 +10,7 @@ python -m unittest tests.test_web -v   # 单个文件
 python -m unittest tests.test_analyzer.AnalyzerTest.test_root_and_derived -v
 ```
 
-期望末行 `OK`，当前 169 项。
+期望末行 `OK`，当前 184 项。
 
 ## 文件分工
 

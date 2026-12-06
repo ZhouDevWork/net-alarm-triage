@@ -9,6 +9,20 @@
 - **修订号**（v26.1.1）：缺陷修复、小范围完善、兼容性调整；
 - 一次改动属于哪一档，以"是否改变使用方式/是否需要重新部署"为准，并在提交说明中写明理由。
 
+## v26.1.2 — 2026-12-06
+
+- **修复**：Web 上传告警只认数组和 `{"alarms": [...]}`，遇到 `{"data": [...]}`、
+  `{"data": {"alarms": [...]}}`、`{"records": [...]}`、`{"alarm_list": [...]}` 或单条告警对象
+  直接报 `alarms 必须是数组或 {"alarms": [...]} 对象`，用户无从下手。
+- **改为**：命令行与 Web 共用 `nat/models.py:extract_alarm_items()`，按
+  `alarms / alarm_list / alarmlist / data / result / records / items / list / rows`
+  顺序解包（最多两层），单条告警对象自动当成一条；仍无法识别时，报错会附上
+  **收到的 JSON 键名**，例如"收到 JSON 对象（键：deadline、offset）"。
+- **兼容**：`{"items": []}` 这类空包装现在被识别为空数组（原先报错），
+  下游仍走既有的"全部过滤 → useless"逻辑。
+- **测试**：用例 173 → 184（`tests/test_models.py` 7 项归一化、`tests/test_web.py` 3 项接口级，
+  另修正 1 项旧断言）。
+
 ## v26.1.1 — 2026-12-05
 
 - **自定义模型服务**：Web「模型设置」页可新增任意 OpenAI 兼容端点（标识名 / Base URL / 模型名 /

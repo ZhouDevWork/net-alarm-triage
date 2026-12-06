@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import __version__, collect, llm, orchestrator, safecheck, secrets
+from .. import __version__, collect, llm, models, orchestrator, safecheck, secrets
 from ..agents import safecheck_agent
 
 log = logging.getLogger("nat.web")
@@ -82,16 +82,11 @@ def _require_object(payload: Any, name: str) -> dict[str, Any]:
 
 
 def _alarm_list(payload: dict[str, Any]) -> list[Any]:
-    alarms = payload.get("alarms")
-    if alarms is None:
-        raise ApiError("缺少 alarms 字段")
-    if isinstance(alarms, dict):  # 兼容 {"alarms": {"alarms": [...]}} 的二次包装
-        inner = alarms.get("alarms")
-        if inner is not None:
-            alarms = inner
-    if not isinstance(alarms, list):
-        raise ApiError("alarms 必须是数组或 {\"alarms\": [...]} 对象")
-    return alarms
+    """归一告警数组：与命令行共用 models.extract_alarm_items，避免两套判定。"""
+    try:
+        return models.extract_alarm_items(payload)
+    except models.InputError as exc:
+        raise ApiError(str(exc)) from exc
 
 
 def handle_analyze(payload: Any, settings: Settings) -> dict[str, Any]:

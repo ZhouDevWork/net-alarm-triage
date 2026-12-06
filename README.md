@@ -1,4 +1,4 @@
-# 网络告警多 Agent 排查流水线（Python 标准库实现）**v26.1.1**
+# 网络告警多 Agent 排查流水线（Python 标准库实现）**v26.1.2**
 
 把四段提示词（调度路由 / 根因推理 / 报告摘要 / 命令安全校验）落成**只读**的 Python 程序。
 
@@ -6,7 +6,7 @@
 - v26.1 起可选**只读采集**：按本地清单 SSH 登录设备，只执行命令目录里的 `display`/`show`，采完即断开；
 - 任何模式下都不写设备配置、不保存配置、不执行重启/删除/ACL 变更；模型只能补充措辞与根因猜想，不能改变放行结论。
 
-源码仓库：<https://github.com/ZhouDevWork/net-alarm-triage>（公开，含 v26.1.1 的 Windows 单文件 exe）。
+源码仓库：<https://github.com/ZhouDevWork/net-alarm-triage>（公开，含 v26.1.2 的 Windows 单文件 exe）。
 
 版本历史见 [CHANGELOG.md](CHANGELOG.md)；第一次上手请照着 [演示-连接设备与使用.md](演示-连接设备与使用.md) 走一遍。
 
@@ -42,7 +42,7 @@ net-alarm-triage/
 ├── 演示-连接设备与使用.md   # 演示稿：离线样例 / 真实设备采集两条路径
 ├── config/                 # rules / commands / models / devices 清单，详见 config/README.md
 ├── samples/                # 样例数据（5 条告警 + 回显），详见 samples/README.md
-├── tests/                  # unittest（173 项，全离线），详见 tests/README.md
+├── tests/                  # unittest（184 项，全离线），详见 tests/README.md
 ├── dist/                   # 打包产物（git 忽略）
 ├── logs/                   # 运行日志（git 忽略）
 └── out/                    # 样例运行产物（可删除重建）
@@ -57,7 +57,7 @@ cd "D:/Program Files (x86)/Agent/net-alarm-triage"
 "/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py selftest
 ```
 
-期望末行：`OK`（173 个用例通过，约 3s，全部离线；采集用例用 FakeTransport，不触网）。
+期望末行：`OK`（184 个用例通过，约 3s，全部离线；采集用例用 FakeTransport，不触网）。
 
 Windows 双击或命令行启动（自动定位 `.venv`、`py -3`、`python`）：
 
@@ -289,7 +289,8 @@ docker compose up -d --build
 
 ## 输入格式
 
-告警（`--alarms`，兼容裸数组或 `{"alarms":[...]}`，字段缺失会进 `audit.json` 的 rejected）：
+告警（`--alarms`，兼容裸数组、`{"alarms":[...]}`，以及 `data`/`result`/`records`/`items`/`alarm_list`
+等常见导出包装（最多两层），单条告警对象会当成一条；字段缺失会进 `audit.json` 的 rejected）：
 
 ```json
 {"alarm_id":"alarm-001","device_name":"Core-SW-01","alarm_time":"2026-12-05 10:00:00",

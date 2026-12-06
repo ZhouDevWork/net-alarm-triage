@@ -225,18 +225,85 @@ def parse_alarm(raw: Any, index: int) -> tuple[Alarm | None, Rejected | None]:
     return alarm, None
 
 
-def parse_alarms(payload: Any) -> tuple[list[Alarm], list[Rejected]]:
-    """接受 {"alarms": [...]} 或直接数组。整表结构错误抛 InputError。"""
+#: 各家网管/监控导出的告警数组常见键名，按优先顺序尝试
+ALARM_LIST_KEYS = (
+    "alarms",
+    "alarm_list",
+    "alarmlist",
+    "alarmList",
+    "data",
+    "result",
+    "records",
+    "items",
+    "list",
+    "rows",
+)
+
+#: 只有这些字段齐全，才把一个对象当作"单条告警"而不是"包装容器"
+_ALARM_ID_FIELDS = frozenset({"alarm_id", "id", "uuid", "alarmid"})
+_ALARM_TITLE_FIELDS = frozenset(
+    {"title", "alarm_title", "alarm_name", "name", "summary", "description", "content"}
+)
+_ALARM_DEVICE_FIELDS = frozenset(
+    {"device", "device_name", "devicename", "hostname", "host", "source", "object"}
+)
+
+
+def _looks_like_alarm(obj: dict) -> bool:
+    """判断一个对象是告警本身，还是 {"data": [...]} 这类包装。"""
+    keys = {str(k).lower() for k in obj}
+    has_title = bool(keys & _ALARM_TITLE_FIELDS)
+    has_device_or_level = bool(keys & _ALARM_DEVICE_FIELDS) or "severity" in keys or "level" in keys
+    return (bool(keys & _ALARM_ID_FIELDS) and (has_title or has_device_or_level)) or (
+        has_title and has_device_or_level
+    )
+
+
+def _shape_of(payload: Any) -> str:
+    """描述收到的结构，供报错时指出"到底哪不对"，避免用户只能猜。"""
     if isinstance(payload, dict):
-        items = payload.get("alarms")
-        if items is None:
-            raise InputError("输入对象缺少 alarms 字段")
-    elif isinstance(payload, list):
-        items = payload
-    else:
-        raise InputError("告警输入必须是数组，或包含 alarms 数组的对象")
-    if not isinstance(items, list):
-        raise InputError("alarms 必须是数组")
+        keys = [str(k) for k in payload][:8]
+        return "JSON 对象（键：" + "、".join(keys) + "）"
+    if isinstance(payload, list):
+        return "JSON 数组"
+    return type(payload).__name__
+
+
+def extract_alarm_items(payload: Any, depth: int = 0) -> list[Any]:
+    """把常见导出形状归一为告警数组。
+
+    支持：数组本身、{"alarms": [...]}、{"data": [...]}、{"data": {"alarms": [...]}}、
+    以及单条告警对象；识别不了时抛 InputError 并说明收到的结构。
+    """
+    if isinstance(payload, list):
+        return payload
+    if not isinstance(payload, dict):
+        raise InputError(f"无法识别告警数据：收到 {_shape_of(payload)}，需要告警数组或其包装对象")
+
+    lowered = {str(k).lower(): k for k in payload}
+    for name in ALARM_LIST_KEYS:
+        key = lowered.get(name.lower())
+        if key is None:
+            continue
+        value = payload[key]
+        if isinstance(value, list):
+            return value
+        if isinstance(value, dict) and depth < 2:
+            try:
+                return extract_alarm_items(value, depth + 1)
+            except InputError:
+                continue  # 这一层不是数组，继续尝试其它键
+    if _looks_like_alarm(payload):
+        return [payload]  # 单条告警直接当成一条
+    raise InputError(
+        f"无法识别告警列表：收到 {_shape_of(payload)}。"
+        "支持直接数组、{\"alarms\": [...]}，或 data/result/records/items 等包装"
+    )
+
+
+def parse_alarms(payload: Any) -> tuple[list[Alarm], list[Rejected]]:
+    """接受数组或常见包装对象；结构无法识别时抛 InputError。"""
+    items = extract_alarm_items(payload)
 
     alarms: list[Alarm] = []
     rejected: list[Rejected] = []

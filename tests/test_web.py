@@ -140,6 +140,36 @@ class WebApiTest(unittest.TestCase):
         status, body, _ = self.request("/api/analyze", {"alarms": {"alarms": alarms}})
         self.assertEqual(status, 200)
 
+    def test_analyze_accepts_deeply_wrapped_alarm_list(self):
+        """华为 eSight / NCE 这类 {"data": {"alarms": [...]}} 也要能直接分析。"""
+        raw = json.loads((ROOT / "samples" / "alarms.json").read_text(encoding="utf-8"))
+        alarms = raw["alarms"] if isinstance(raw, dict) else raw
+        status, body, _ = self.request("/api/analyze", {"alarms": {"data": {"alarms": alarms}}})
+        self.assertEqual(status, 200)
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(len(data["groups"]), 2)
+
+    def test_analyze_accepts_single_alarm_object(self):
+        status, body, _ = self.request(
+            "/api/analyze",
+            {
+                "alarms": {
+                    "alarm_id": "a1",
+                    "alarm_time": "2026-12-06 10:00:00",
+                    "title": "接口 GE1/0/1 Down",
+                    "device_name": "Core-SW-01",
+                    "severity": "critical",
+                }
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(len(json.loads(body.decode("utf-8"))["groups"]), 1)
+
+    def test_analyze_unrecognized_object_reports_keys(self):
+        code, message = self.api_error("/api/analyze", {"deadline": 3, "offset": 0})
+        self.assertEqual(code, 400)
+        self.assertIn("deadline", message)  # 报错要指出收到的键，而不是只说"必须是数组"
+
     def test_analyze_rejects_bad_payload(self):
         code, message = self.api_error("/api/analyze", {"alarms": "not-a-list"})
         self.assertEqual(code, 400)
