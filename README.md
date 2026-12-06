@@ -282,7 +282,9 @@ v27.0.0 起，WebUI 必须先登录；除登录页、静态资源与 `/api/versi
 1. 环境变量 `NAT_ADMIN_PASSWORD`：部署时显式设置，推荐长期使用；
 2. 未设置时，**首次启动随机生成**并打印到启动控制台，例如
    `未设置 NAT_ADMIN_PASSWORD，已随机生成本次登录密码：……`。
-   该密码只存在当前进程内（重启会重新生成），后端日志不会记录明文密码。
+   该密码只存在当前进程内（重启会重新生成）；**只在那次启动的控制台窗口打印一次**，
+   日志/审计里是 `***`，窗口关闭或内容滚掉后无法找回，只能重启（生成新的随机密码）
+   或改用 `NAT_ADMIN_PASSWORD`。
 
 ```bash
 # Linux / macOS / Git Bash
@@ -303,7 +305,8 @@ Docker 部署时通过 `-e NAT_ADMIN_PASSWORD=...` 传入（`docker compose` 需
 - 登录成功后服务端下发 `nat_session` Cookie（HttpOnly、SameSite=Lax、有效期 30 天）；
   会话只存在内存里，**服务重启后需要重新登录**。
 - 主界面顶栏右侧有「退出登录」，调用 `POST /api/logout` 并清除 Cookie。
-- 忘记密码：用 `NAT_ADMIN_PASSWORD` 重启；不设置则重启后重新生成随机密码（仅看控制台）。
+- 忘记密码：用 `NAT_ADMIN_PASSWORD` 重启；不设置则重启后重新生成随机密码（仅执行启动的
+  那个控制台/终端可见，日志里没有明文）。
 - 401 自测（未带 Cookie）：
 
 ```bash
