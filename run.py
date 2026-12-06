@@ -272,11 +272,16 @@ def cmd_collect(args: argparse.Namespace) -> int:
     """连接设备执行只读命令，产出与手工上传同构的 device_output。"""
     inventory_path = Path(args.inventory).expanduser() if args.inventory else collector.DEFAULT_INVENTORY
     devices = collector.load_inventory(inventory_path)
+    disabled = [device.name for device in devices if not device.enabled]
+    if disabled:
+        print(f"清单中以下设备已禁用（enable=false），跳过采集：{', '.join(disabled)}")
+    devices = [device for device in devices if device.enabled]
     if args.devices:
         wanted = {name.strip() for name in args.devices.split(",") if name.strip()}
         devices = [device for device in devices if device.name in wanted]
         if not devices:
-            raise CollectError(f"清单里没有匹配的设备：{args.devices}")
+            hint = f"（已禁用：{', '.join(disabled)}）" if disabled else ""
+            raise CollectError(f"清单里没有匹配的可采集设备：{args.devices}{hint}")
 
     intents = [item.strip() for item in (args.intents or "").split(",") if item.strip()]
     if not intents:

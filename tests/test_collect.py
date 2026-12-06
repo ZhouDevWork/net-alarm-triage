@@ -66,6 +66,30 @@ class InventoryTest(unittest.TestCase):
         with self.assertRaises(collect.CollectError):
             collect.load_inventory(ROOT / "config" / "no-such-devices.json")
 
+    def test_enable_flag_parsing(self):
+        devices = collect.load_inventory(
+            {
+                "devices": [
+                    {"name": "ON", "host": "10.0.0.1", "username": "ops", "password": "p"},
+                    {"name": "OFF", "host": "10.0.0.2", "username": "ops", "password": "p", "enable": False},
+                    {"name": "OFFSTR", "host": "10.0.0.3", "username": "ops", "password": "p",
+                     "enable": "false"},
+                    {"name": "OFFZERO", "host": "10.0.0.4", "username": "ops", "password": "p",
+                     "enable": 0},
+                    {"name": "ONSTR", "host": "10.0.0.5", "username": "ops", "password": "p",
+                     "enable": "true"},
+                    {"name": "ONONE", "host": "10.0.0.6", "username": "ops", "password": "p",
+                     "enable": 1},
+                ]
+            }
+        )
+        flags = {device.name: device.enabled for device in devices}
+        self.assertEqual(
+            flags,
+            {"ON": True, "OFF": False, "OFFSTR": False, "OFFZERO": False,
+             "ONSTR": True, "ONONE": True},
+        )
+
 
 class CollectDeviceTest(unittest.TestCase):
     def setUp(self):
@@ -125,6 +149,22 @@ class CollectDeviceTest(unittest.TestCase):
         self.assertEqual(set(payload["devices"]), {"SW1", "SW2"})
         bundle = parse_device_output(payload)
         self.assertEqual(len(bundle.facts_for(["SW1"])), 1)
+
+    def test_collect_devices_skips_disabled_without_transport(self):
+        devices = [
+            collect.Device(name="SW1", host="10.0.0.1", username="ops", password="p",
+                           vendor="huawei", enabled=False),
+            collect.Device(name="SW2", host="10.0.0.2", username="ops", password="p",
+                           vendor="huawei", enabled=False),
+        ]
+        factory = mock.Mock()
+        with self.assertLogs("nat.collect", level="INFO") as captured:
+            payload = collect.collect_devices(
+                devices, ["cpu_memory"], self.commands_cfg, transport_factory=factory
+            )
+        self.assertEqual(payload, {"devices": {}})
+        factory.assert_not_called()
+        self.assertTrue(any("跳过采集" in line for line in captured.output))
 
 
 if __name__ == "__main__":

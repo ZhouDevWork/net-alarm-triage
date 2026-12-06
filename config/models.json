@@ -1,26 +1,32 @@
 {
-  "_comment": "模型注册表：只存 provider 元信息与角色绑定，禁止写入任何 api_key。密钥走环境变量 NAT_<PROVIDER>_API_KEY 或 config/secrets.local.json；base_url/model 可用 NAT_<PROVIDER>_BASE_URL、NAT_<PROVIDER>_MODEL 临时覆盖。默认三家统一走阿里云百炼【工作空间专属】OpenAI 兼容端点（同一把 sk-ws- 工作空间 Key 即可访问 deepseek / qwen / kimi 三个模型族）。角色默认取快的模型（deepseek-v4.1-flash）保证响应，qwen3.8-max 作为兜底/高质量档；provider 级 temperature 可选：kimi-k3.1-pro 只接受 0/1.0，故单独固定为 0 以保证输出稳定。",
+  "_comment": "模型注册表：只存 provider 元信息与角色绑定，禁止写入任何 api_key。密钥走环境变量 NAT_<PROVIDER>_API_KEY 或 config/secrets.local.json；base_url/model 可用 NAT_<PROVIDER>_BASE_URL、NAT_<PROVIDER>_MODEL 临时覆盖。默认三家统一走阿里云百炼【工作空间专属】OpenAI 兼容端点（同一把 sk-ws- 工作空间 Key 即可访问 deepseek / qwen / kimi 三个模型族）。角色默认取快的模型（deepseek-v4.1-flash）保证响应，qwen3.8-max 作为兜底/高质量档；provider 级 temperature 可选：kimi-k3.1-pro 只接受 0/1.0，故单独固定为 0 以保证输出稳定。v27 起 provider 可选 protocol（openai/anthropic/bedrock，当前仅 openai 已接入，其余保存后调用时跳过并回退规则引擎）与 retry（default/none/strong）。",
   "defaults": {
     "timeout_seconds": 90,
-    "retries": 0,
+    "retries": 1,
     "temperature": 0.2
   },
   "providers": {
     "deepseek": {
       "label": "DeepSeek",
       "base_url": "https://ws-rb4n4khb4769gvvz.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
-      "model": "deepseek-v4.1-flash"
+      "model": "deepseek-v4.1-flash",
+      "protocol": "openai",
+      "retry": "default"
     },
     "qwen": {
       "label": "Qwen（通义千问）",
       "base_url": "https://ws-rb4n4khb4769gvvz.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
-      "model": "qwen3.8-max-0902"
+      "model": "qwen3.8-max-0902",
+      "protocol": "openai",
+      "retry": "default"
     },
     "kimi": {
       "label": "Kimi（Moonshot）",
       "base_url": "https://ws-rb4n4khb4769gvvz.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
       "model": "kimi-k3.1-pro",
-      "temperature": 0
+      "temperature": 0,
+      "protocol": "openai",
+      "retry": "default"
     }
   },
   "roles": {

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import unittest
+import urllib.error
+from unittest import mock
 
 from nat.audit import AuditLog
 from nat.llm import (
@@ -10,7 +13,9 @@ from nat.llm import (
     LLMError,
     NoProviderAvailable,
     extract_json,
+    fetch_models,
     load_registry,
+    registry_from_payload,
 )
 from tests import fixture_registry
 
@@ -114,6 +119,20 @@ class LLMClientTest(unittest.TestCase):
         attempts = [entry for entry in self.audit.entries if entry.get("provider") == "deepseek"]
         self.assertEqual([entry["attempt"] for entry in attempts], [1, 2])
 
+    def test_http_400_is_not_retried(self) -> None:
+        transport = FakeTransport({
+            "api.deepseek.com": [LLMError("HTTP 400：bad request", retryable=False, status=400)],
+            "dashscope": [_reply("备选结果")],
+        })
+        client = LLMClient(self.registry, {"deepseek": "sk-deep", "qwen": "sk-qwen"},
+                           transport=transport, audit=self.audit)
+        result = client.call("analyzer", "sys", "user")
+        self.assertEqual(result.provider, "qwen")
+        # 4xx 不可重试：deepseek 只允许尝试一次，不得因重试配置再次请求
+        self.assertEqual(transport.calls.count("api.deepseek.com"), 1)
+        attempts = [e for e in self.audit.entries if e.get("provider") == "deepseek"]
+        self.assertEqual([e["attempt"] for e in attempts], [1])
+
     def test_missing_primary_key_uses_fallback(self) -> None:
         client = self._client({"dashscope": [_reply("来自 qwen")]}, keys={"qwen": "sk-qwen"})
         result = client.call("analyzer", "sys", "user")
@@ -147,6 +166,116 @@ class AuditWhitelistTest(unittest.TestCase):
         audit = AuditLog()
         with self.assertRaises(ValueError):
             audit.add(step="analyze", api_key="sk-should-not-be-recorded")
+
+
+class RetryPolicyTest(unittest.TestCase):
+    """provider 级 retry：default 跟随全局，none 不重试，strong 加一次（最多 3）。"""
+
+    def _registry(self, **retries: str):
+        payload = {
+            "defaults": {"timeout_seconds": 10, "retries": 2},
+            "providers": {
+                name: {
+                    "label": name,
+                    "base_url": f"https://{name}.example/v1",
+                    "model": "m",
+                    "retry": policy,
+                }
+                for name, policy in retries.items()
+            },
+            "roles": {"router": {"primary": next(iter(retries)), "fallback": ""}},
+        }
+        return registry_from_payload(payload)
+
+    def test_policy_matrix(self) -> None:
+        registry = self._registry(default="default", none="none", strong="strong")
+        self.assertEqual(registry.retries_for("default"), 2)
+        self.assertEqual(registry.retries_for("none"), 0)
+        self.assertEqual(registry.retries_for("strong"), 3)
+        self.assertEqual(registry.retries_for("missing"), 2)  # 未知 provider 按 default
+
+    def test_strong_is_capped(self) -> None:
+        payload = {
+            "defaults": {"retries": 3},
+            "providers": {"p": {"base_url": "https://p.example/v1", "model": "m", "retry": "strong"}},
+            "roles": {"router": {"primary": "p", "fallback": ""}},
+        }
+        self.assertEqual(registry_from_payload(payload).retries_for("p"), 3)
+
+    def test_invalid_policy_rejected(self) -> None:
+        payload = {
+            "defaults": {"retries": 1},
+            "providers": {"p": {"base_url": "https://p.example/v1", "model": "m", "retry": "sometimes"}},
+            "roles": {"router": {"primary": "p", "fallback": ""}},
+        }
+        with self.assertRaises(LLMError):
+            registry_from_payload(payload)
+
+
+class _FakeResponse:
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def read(self) -> bytes:
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        return False
+
+
+class _FakeOpener:
+    def __init__(self, body: bytes | None = None, exc: Exception | None = None) -> None:
+        self.body = body
+        self.exc = exc
+        self.urls: list[str] = []
+
+    def open(self, request, timeout=None):
+        self.urls.append(request.full_url)
+        if self.exc is not None:
+            raise self.exc
+        return _FakeResponse(self.body or b"{}")
+
+
+class FetchModelsTest(unittest.TestCase):
+    def _fetch(self, body: bytes | None = None, exc: Exception | None = None):
+        opener = _FakeOpener(body, exc)
+        with mock.patch("nat.llm.urllib.request.build_opener", return_value=opener):
+            return fetch_models("https://api.example/v1", "sk-secret"), opener
+
+    def test_requires_http_scheme(self) -> None:
+        with self.assertRaises(LLMError) as ctx:
+            fetch_models("file:///etc/passwd", "sk")
+        self.assertIn("http", str(ctx.exception))
+
+    def test_success_sorted_and_deduplicated(self) -> None:
+        body = json.dumps({"data": [{"id": "b"}, {"id": "a"}, {"id": "b"}, {"nope": 1}]}).encode()
+        models, opener = self._fetch(body)
+        self.assertEqual(models, ["a", "b"])
+        self.assertEqual(opener.urls, ["https://api.example/v1/models"])
+        self.assertNotIn("sk-secret", body.decode())
+
+    def test_empty_catalog_raises(self) -> None:
+        with self.assertRaises(LLMError) as ctx:
+            self._fetch(json.dumps({"data": []}).encode())
+        self.assertIn("为空", str(ctx.exception))
+
+    def test_bad_json_raises(self) -> None:
+        with self.assertRaises(LLMError):
+            self._fetch(b"{not json")
+
+    def test_http_error_raises_without_key(self) -> None:
+        import io
+
+        exc = urllib.error.HTTPError(
+            "https://api.example/v1/models", 500, "Server Error", None, io.BytesIO(b"boom")
+        )
+        with self.assertRaises(LLMError) as ctx:
+            self._fetch(exc=exc)
+        self.assertIn("HTTP 500", str(ctx.exception))
+        self.assertNotIn("sk-secret", str(ctx.exception))
 
 
 if __name__ == "__main__":

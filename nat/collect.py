@@ -72,6 +72,19 @@ class Device:
     protocol: str = "ssh"
     timeout_seconds: float = 20.0
     paging_off: bool = False
+    #: 清单里的 ``enable`` 字段；缺省视为启用，``false`` 的设备跳过采集。
+    enabled: bool = True
+
+
+def _as_enabled(value: Any) -> bool:
+    """解析 enable 字段：缺省 / null / true / "true" / 1 视为启用，false 视为禁用。"""
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    return str(value).strip().lower() not in {"false", "0", "no", "off", "disabled"}
 
 
 def _password_from_env(name: str) -> str:
@@ -87,7 +100,10 @@ def load_inventory(source: Any = None) -> list[Device]:
 
         {"devices": [{"name": "...", "host": "...", "username": "...",
                       "password": "...", "vendor": "huawei",
-                      "port": 22, "paging_off": false}]}
+                      "port": 22, "paging_off": false, "enable": true}]}
+
+    ``enable`` 缺省视为启用；``enable: false`` 的设备仍会出现在清单里（页面标记为已禁用），
+    但 :func:`collect_devices` 会跳过采集，不发起任何 SSH 连接。
     """
     path = Path(os.environ.get(INVENTORY_ENV) or (source if isinstance(source, (str, Path)) else "") or DEFAULT_INVENTORY)
     if isinstance(source, dict):
@@ -135,6 +151,7 @@ def load_inventory(source: Any = None) -> list[Device]:
                 protocol=str(item.get("protocol") or "ssh").lower(),
                 timeout_seconds=float(item.get("timeout_seconds") or 20.0),
                 paging_off=bool(item.get("paging_off") or False),
+                enabled=_as_enabled(item.get("enable")),
             )
         )
     return devices
@@ -323,6 +340,9 @@ def collect_devices(
         raise CollectError(f"采集意图为空或不受支持：{', '.join(sorted(SUPPORTED_INTENTS))}")
     result: dict[str, Any] = {"devices": {}}
     for device in devices:
+        if not device.enabled:
+            log.info("设备 %s 已在清单中禁用（enable=false），跳过采集", device.name)
+            continue
         info = collect_device(device, wanted, commands_cfg, transport_factory)
         result["devices"][device.name] = info
         log.info("设备 %s 采集完成：%s（意图 %d 个）", device.name, info["collection_status"], len(info["intents"]))

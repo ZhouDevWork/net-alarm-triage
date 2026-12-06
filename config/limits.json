@@ -1,0 +1,10 @@
+{
+  "_comment": "输入规模与上下文裁剪阈值。超限时拒绝分析或提示分批；裁剪动作会写进审计（step=truncate）。可按机器性能调整。",
+  "max_alarms": 200,
+  "max_groups": 20,
+  "max_alarm_detail_chars": 600,
+  "max_echo_chars": 12000,
+  "max_evidence_lines": 60,
+  "max_fact_chars": 400,
+  "max_device_list": 200
+}

@@ -28,7 +28,21 @@ PROVIDER_ENV = {
     "deepseek": "NAT_DEEPSEEK_API_KEY",
     "qwen": "NAT_QWEN_API_KEY",
     "kimi": "NAT_KIMI_API_KEY",
+    "openai": "NAT_OPENAI_API_KEY",
+    "anthropic": "NAT_ANTHROPIC_API_KEY",
+    # Bedrock 走官方 bearer token 环境变量，便于复用 AWS 侧既有凭据
+    "bedrock": "AWS_BEARER_TOKEN_BEDROCK",
 }
+
+
+def env_name(name: str) -> str:
+    """provider 名对应的环境变量名（页面展示与兜底提示共用）。"""
+    return PROVIDER_ENV.get(name, f"NAT_{name.upper()}_API_KEY")
+
+
+def env_available(name: str) -> bool:
+    """该 provider 的环境变量是否已设置（只返回布尔值，绝不返回取值）。"""
+    return bool(os.environ.get(env_name(name), "").strip())
 
 
 def mask_key(key: str) -> str:

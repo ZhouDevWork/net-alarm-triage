@@ -30,7 +30,7 @@ USER nat
 EXPOSE 8765
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request,sys;r=urllib.request.urlopen('http://127.0.0.1:8765/api/models',timeout=3);sys.exit(0 if r.status==200 else 1)"
+    CMD python -c "import urllib.request,sys;r=urllib.request.urlopen('http://127.0.0.1:8765/api/version',timeout=3);sys.exit(0 if r.status==200 else 1)"
 
 # 注意：--host 0.0.0.0 仅在 NAT_ALLOW_PUBLIC_BIND=1 时被允许
 CMD ["python", "run.py", "web", "--host", "0.0.0.0", "--port", "8765"]

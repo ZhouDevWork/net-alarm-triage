@@ -1,14 +1,17 @@
-# 网络告警多 Agent 排查流水线（Python 标准库实现）**v26.1.2**
+# 网络告警多 Agent 排查流水线（Python 标准库实现）**v27.0.0**
 
 把四段提示词（调度路由 / 根因推理 / 报告摘要 / 命令安全校验）落成**只读**的 Python 程序。
 
 - 默认离线工作：不连接设备，采集回显由外部执行器按 `router.json` 的 `tool_calls` 完成后回灌；
 - v26.1 起可选**只读采集**：按本地清单 SSH 登录设备，只执行命令目录里的 `display`/`show`，采完即断开；
+- v27.0.0 起 WebUI 需要**本机登录**才能使用，发布包不含任何 API Key，未配置 Key 时走规则引擎；
 - 任何模式下都不写设备配置、不保存配置、不执行重启/删除/ACL 变更；模型只能补充措辞与根因猜想，不能改变放行结论。
 
-源码仓库：<https://github.com/ZhouDevWork/net-alarm-triage>（公开，含 v26.1.2 的 Windows 单文件 exe）。
+源码仓库：<https://github.com/ZhouDevWork/net-alarm-triage>（公开，含 v27.0.0 的 Windows 单文件 exe）。
 
-版本历史见 [CHANGELOG.md](CHANGELOG.md)；第一次上手请照着 [演示-连接设备与使用.md](演示-连接设备与使用.md) 走一遍。
+版本历史见 [CHANGELOG.md](CHANGELOG.md)；v27.0.0 的完整改动与升级/回滚步骤见
+[docs/v27.0.0-变更说明.md](docs/v27.0.0-变更说明.md)；第一次上手请照着
+[演示-连接设备与使用.md](演示-连接设备与使用.md) 走一遍。
 
 ## 目录结构
 
@@ -23,7 +26,9 @@ net-alarm-triage/
 ├── nat/                    # 业务模块，详见 nat/README.md
 │   ├── models.py           # 告警与元数据解析、字段归一化、时间/接口/IP 抽取
 │   ├── rules.py            # 规则加载与故障类型/分类/因果/意图查询
+│   ├── auth.py             # v27：本机登录、内存会话、Cookie（未登录业务接口 401）
 │   ├── collect.py          # v26.1：按清单 SSH 采集只读回显（paramiko，仅采集时导入）
+│   ├── limits.py           # v27：告警/分组/提示词字符预算，超限拒绝或裁剪
 │   ├── safecheck.py        # 命令安全校验（默认拒绝 + 首词白名单 + 注入拦截）
 │   ├── evidence.py         # 采集回显解析，只摘取事实、不补全
 │   ├── router.py           # Agent1：过滤、分组、信息充足度、tool_calls
@@ -39,10 +44,11 @@ net-alarm-triage/
 │   ├── agents/             # 四个 Agent 的实现，详见 nat/agents/README.md
 │   └── web/                # WebUI 服务，详见 nat/web/README.md（前端在 web/static/）
 ├── CHANGELOG.md            # 版本更新记录（页面「版本历史」直接读取）
+├── docs/                   # 版本变更说明（v27.0.0-变更说明.md）
 ├── 演示-连接设备与使用.md   # 演示稿：离线样例 / 真实设备采集两条路径
-├── config/                 # rules / commands / models / devices 清单，详见 config/README.md
+├── config/                 # rules / commands / models / limits / devices 清单，详见 config/README.md
 ├── samples/                # 样例数据（5 条告警 + 回显），详见 samples/README.md
-├── tests/                  # unittest（184 项，全离线），详见 tests/README.md
+├── tests/                  # unittest（全离线，含鉴权/禁用设备/裁剪等用例），详见 tests/README.md
 ├── dist/                   # 打包产物（git 忽略）
 ├── logs/                   # 运行日志（git 忽略）
 └── out/                    # 样例运行产物（可删除重建）
@@ -57,7 +63,8 @@ cd "D:/Program Files (x86)/Agent/net-alarm-triage"
 "/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py selftest
 ```
 
-期望末行：`OK`（184 个用例通过，约 3s，全部离线；采集用例用 FakeTransport，不触网）。
+期望末行：`OK`（全部离线；采集用例用 FakeTransport，不触网；新增用例覆盖登录鉴权、
+禁用设备、补采去重、Key 不落日志与数量上限，具体数量以运行输出为准）。
 
 Windows 双击或命令行启动（自动定位 `.venv`、`py -3`、`python`）：
 
@@ -115,8 +122,9 @@ start.bat check-cmd "display interface brief" --vendor huawei
 `nat/orchestrator.py` 把四个 Agent 串成一条链：路由 → 逐组根因推理 → 逐组简报 → 命令复检。
 每个角色先跑规则基线，再由模型增强；缺 Key、调用失败、输出不合规都自动回退规则版，主流程不中断。
 
-模型与角色绑定在 `config/models.json`（只存 `base_url`/`model`，**不存 Key**）。
-除内置三家外，页面「模型设置 → 新增自定义模型服务」可填写标识名 / Base URL / 模型名 / temperature / Key，
+模型与角色绑定在 `config/models.json`（存 `base_url`/`model`/`protocol`/`retry` 等元信息，**不存 Key**）。
+页面「模型设置」已改为双页签：「第三方模型提供商」从内置厂商目录选择并带出默认值，
+「自定义模型 API」可接入任意 OpenAI 兼容端点（标识名 / Base URL / 协议 / 模型名 / temperature / Key）。
 保存后即可在角色绑定里选为主模型或备选；自定义服务可删除（正被角色引用时拒绝删除），内置三家只标记「内置」。
 默认三家统一走阿里云百炼**工作空间专属**端点
 `https://ws-rb4n4khb4769gvvz.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`，
@@ -144,6 +152,34 @@ start.bat check-cmd "display interface brief" --vendor huawei
 - 推理类模型**必须先输出 `reasoning_content` 再输出 `content`**，请求里若带 `max_tokens` 容易被思考内容吃满而拿到空 `content`；
   客户端不设置 `max_tokens`，避免"空内容"误判。
 
+### 模型供应商配置（双页签）
+
+「模型设置」页分为两个页签：
+
+1. **第三方模型提供商**：厂商目录包含 OpenAI / Anthropic / Kimi（Moonshot）/ 通义千问（DashScope）/
+   DeepSeek / Amazon Bedrock。选中后自动带出默认 API 地址、协议与模型名，可再修改；
+   每个厂商会显示对应环境变量是否已检测到（`NAT_<NAME>_API_KEY`，Bedrock 为
+   `AWS_BEARER_TOKEN_BEDROCK`），未检测到会给出提示，但仍可直接在页面填入 Key。
+   「自定义设置」可折叠，包含 API 地址、API 协议（只读）、重试策略与模型目录。
+2. **自定义模型 API**：填写 Provider ID（2–32 位、小写字母开头，只含字母/数字/`_`/`-`）、
+   显示名称、API 地址（`http://` 或 `https://`）、协议、密钥、模型名、temperature（0–2，可选）与模型目录。
+   前端与后端执行同一套校验，任一项不合法都不会落盘。
+
+共同行为与边界：
+
+- **协议**：`protocol` 支持 `openai` / `anthropic` / `gemini` / `bedrock`，但**当前仅 `openai` 真正接入**。
+  其它协议可以保存，调用时会被跳过并回退规则引擎，页面会标记「暂未支持」；需要真正可用请选择
+  OpenAI 兼容端点（自建网关、代理或厂商兼容模式均可）。
+- **重试策略**：`retry=default` 使用 `models.json` 的全局 `defaults.retries`（默认 1）；
+  `none` 不重试；`strong` 为 `min(全局 + 1, 3)`，即默认配置下重试 2 次。
+- **模型目录**：点「获取可用模型」调用 `POST /api/models/catalog`，只对**已保存**的 provider 生效
+  （需先保存地址与 Key），请求 `GET {base_url}/models`，15s 超时，**禁止跟随重定向**；
+  返回去重并按字母排序的模型 ID，选中后回填模型名。拉取失败只提示错误，不影响已保存配置。
+  该接口仅登录后的本机管理员可用，且不会把 Key 返回给页面。
+- **厂商目录接口**：`GET /api/models/catalog` 返回厂商默认值、`supported` 标记与环境变量检测结果，
+  不包含任何密钥。
+- **密钥存储不变**：仍只写 `config/secrets.local.json` 或环境变量，页面、日志、审计只保留脱敏值。
+
 ### 耗时与"报告不完整"的保障
 
 - **并行化**：多个分组的根因推理、多个分组的简报生成互不依赖，已用线程池并行调用（审计写入加锁）。
@@ -158,6 +194,14 @@ start.bat check-cmd "display interface brief" --vendor huawei
 
 Key 读取顺序：环境变量 `NAT_DEEPSEEK_API_KEY` / `NAT_QWEN_API_KEY` / `NAT_KIMI_API_KEY`
 > `config/secrets.local.json`（已被 `.gitignore` 忽略）> 交互询问（`--no-prompt` 可关闭询问）。
+
+**首次使用没有 Key 也能跑**：仓库与发布包内的 `config/secrets.local.json` 默认 `api_key` 全为空，
+不配置任何 Key 时不会报错，程序自动以规则引擎完成过滤、分组、根因判定、报告与简报，
+页面「模型来源」显示「规则兜底」。需要模型增强时再到页面「模型设置」或环境变量里填自己的 Key。
+
+调用失败重试：`config/models.json` 的 `defaults.retries` 默认 `1`（上限 3），
+429 / 5xx / 网络错误会按约 0.5s、1s 指数退避重试一次；400 与鉴权失败不重试。
+重试过程写入审计 `attempt`，最终仍失败则按既有逻辑回退备选模型或规则版。
 
 ```bash
 # 逐家探测连通性，输出 [OK]/[FAIL] 与延迟，不会打印完整 Key
@@ -209,8 +253,9 @@ NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek
 - `--port 8766` 换端口；`--host` 只接受 `127.0.0.1` / `localhost` / `::1`，其它地址直接拒绝启动
   （避免把告警与设备回显暴露到办公网）。
 - 四个入口：**故障分析**（上传 alarms / meta / devices，或一键载入内置样例）、**命令校验**、
-  **模型设置**（脱敏展示 Key、保存 Key 到 `config/secrets.local.json`、调整角色主/备绑定、
-  **新增自定义 OpenAI 兼容模型服务**并可直接绑定到任一角色）、**自检**。
+  **模型设置**（双页签：第三方模型提供商目录 / 自定义模型 API；脱敏展示 Key、保存 Key 到
+  `config/secrets.local.json`、拉取模型目录、调整角色主/备绑定）、**自检**。
+  详细字段与限制见上文「模型供应商配置（双页签）」。
 - 分析结果支持**复制**与**下载**：每个分组可复制简报/完整报告，也可「下载 TXT」（简报+报告）
   或「下载 JSON」（该分组的结构化结果）；结论卡右上角「下载全部分析结果 JSON」导出完整结果
   （含分组、简报、报告、审计与模型来源）。下载全部在浏览器本地生成，不上传、不落服务器。
@@ -221,8 +266,52 @@ NAT_DEEPSEEK_BASE_URL=https://gateway.example.com/v1 NAT_DEEPSEEK_MODEL=deepseek
   静态文件路径穿越返回 404、错误统一中文且不暴露堆栈与绝对路径。
 - Key 保存走与 CLI 相同的 `nat/secrets.py`：文件已被 `.gitignore` 忽略，页面与响应只返回脱敏值。
 - `--no-llm` 启动即纯规则模式；未配置 Key 时同样自动回退，页面显示"规则兜底"来源。
-- 冒烟验证：`run.py selftest` 中的 `tests/test_web.py` 会真实起临时端口，覆盖 200/400/404/405/413 与
+- 冒烟验证：`run.py selftest` 中的 `tests/test_web.py` 会真实起临时端口，覆盖 200/400/401/404/405/413 与
   模型设置的脱敏落盘。
+
+### 登录与访问密码（v27.0.0）
+
+v27.0.0 起，WebUI 必须先登录；除登录页、静态资源与 `/api/version` 外，未登录访问业务接口
+一律返回 401，前端收到 401 会自动跳转 `/login`。
+
+**密码来源**（按优先级）：
+
+1. 环境变量 `NAT_ADMIN_PASSWORD`：部署时显式设置，推荐长期使用；
+2. 未设置时，**首次启动随机生成**并打印到启动控制台，例如
+   `未设置 NAT_ADMIN_PASSWORD，已随机生成本次登录密码：……`。
+   该密码只存在当前进程内（重启会重新生成），后端日志不会记录明文密码。
+
+```bash
+# Linux / macOS / Git Bash
+export NAT_ADMIN_PASSWORD='换成你自己的密码'
+# Windows cmd
+set NAT_ADMIN_PASSWORD=换成你自己的密码
+# Windows PowerShell
+$env:NAT_ADMIN_PASSWORD='换成你自己的密码'
+
+"/d/Program Files (x86)/Agent/.venv/Scripts/python.exe" run.py web
+# 浏览器打开 http://127.0.0.1:8765，会先进入登录页
+```
+
+Docker 部署时通过 `-e NAT_ADMIN_PASSWORD=...` 传入（`docker compose` 需在 `environment`
+里补同名变量，或使用 `docker run -e`）；未传入时同样在容器控制台打印随机密码。
+
+- 登录页账号固定显示为 `admin`（本机单用户，无多账号体系），只需填密码。
+- 登录成功后服务端下发 `nat_session` Cookie（HttpOnly、SameSite=Lax、有效期 30 天）；
+  会话只存在内存里，**服务重启后需要重新登录**。
+- 主界面顶栏右侧有「退出登录」，调用 `POST /api/logout` 并清除 Cookie。
+- 忘记密码：用 `NAT_ADMIN_PASSWORD` 重启；不设置则重启后重新生成随机密码（仅看控制台）。
+- 401 自测（未带 Cookie）：
+
+```bash
+curl -i http://127.0.0.1:8765/api/models
+# 期望：HTTP/1.1 401 Unauthorized
+# 响应体：{"error": "未登录或会话已过期，请先登录"}
+```
+
+**边界**：这是本机单用户访问保护，不是多用户/权限系统，也没有 CSRF Token；
+Cookie 未加 `Secure`（本机 HTTP），只依赖 SameSite=Lax 与「只监听 127.0.0.1」。
+不要把端口映射到局域网或公网；如确需远程访问，请自行在前面加 HTTPS 反向代理并重新评估风险。
 
 
 ## 只读设备采集（v26.1）
@@ -247,6 +336,7 @@ python run.py web
 | 登录方式 | SSH（默认 22 端口），`paramiko` 只在采集时导入；分析链路仍是纯标准库 |
 | 凭据 | 只从 `config/devices.local.json`（已 gitignore）或 `NAT_DEV_<设备名>_PASSWORD` 读取；接口与页面都只返回 `has_password: true/false`，不回传密码 |
 | 分页 | `--paging-off` 仅发送会话级命令（`screen-length 0 temporary` / `terminal length 0`），退出会话即失效，不写配置 |
+| 禁用设备 | 清单条目可写 `"enable": false`（缺省 `true`）；禁用设备保留在清单里但不采集，CLI 会打印跳过列表 |
 | 失败处理 | 单台设备异常只把该台标记 `failed`，不影响其它设备；任何一条命令不在白名单内，整台直接跳过并报错 |
 | 输出 | 与手工上传的 `device_output.json` 同构（`{"devices": {...}}`），可直接 `--devices` 使用或粘贴进页面 |
 
@@ -258,10 +348,16 @@ build_exe.bat
 
 - 首次运行会 `pip install pyinstaller`（仅构建期依赖，运行期仍是纯标准库），产出
   `dist\网络告警根因分析Agent.exe`（约 10MB，单文件）。
+- **仓库内现有的 `dist/` 是旧构建产物**，不含本轮 v27 代码（登录、双页签模型配置、新接口）；
+  直接分发旧 `dist/` 会继续是旧行为，必须重新运行 `build_exe.bat` 覆盖打包。
 - 把 exe 与 `config\`、`samples\` 放同一目录双击即可：自动启动服务并打开浏览器；
-  首次启动若同级没有 `config\`，会从内嵌默认配置复制一份。
-- **exe 内不含任何 Key**：构建时只打包 `rules.json` / `commands.json` / `models.json`，
+  首次启动若同级没有 `config\`，只从内嵌默认配置复制白名单文件
+  （`rules.json` / `commands.json` / `models.json` / `limits.json` / `devices.example.json`），
+  **不会复制 `secrets.local.json` 或 `devices.local.json`**。
+- **exe 内不含任何 Key 或设备密码**：构建时只打包上述白名单配置；
   密钥请在页面「模型设置」里填写，落在同级 `config\secrets.local.json`。
+- 首次启动若未设置 `NAT_ADMIN_PASSWORD`，控制台会打印随机登录密码；长期使用请显式设置该变量
+  （见「登录与访问密码」）。
 - 端口默认 8765，可用环境变量 `NAT_PORT` 覆盖；日志在 `logs\YYYYMMDD.log`；
   `NAT_NO_BROWSER=1` 可关闭自动开浏览器（无人值守/自测用）。
 - 已知风险：PyInstaller 单文件产物在部分杀软下会被误报，企业环境建议走 Docker 或源码运行；
@@ -274,7 +370,8 @@ build_exe.bat
 
 ```bash
 docker build -t nat-triage:latest .
-docker run -d --name nat-triage -p 127.0.0.1:8765:8765 nat-triage:latest
+docker run -d --name nat-triage -p 127.0.0.1:8765:8765 \
+  -e NAT_ADMIN_PASSWORD='换成你自己的密码' nat-triage:latest
 # 或（推荐，含 config 持久化与重启策略）：
 docker compose up -d --build
 ```
@@ -284,8 +381,11 @@ docker compose up -d --build
 - 容器内必须监听 `0.0.0.0` 才能被端口映射访问，因此镜像设置 `NAT_ALLOW_PUBLIC_BIND=1`；
   直接 `run.py web --host 0.0.0.0` 仍会被拒绝，必须显式设置该环境变量（默认安全）。
 - `docker-compose.yml` 把宿主机 `config/` 挂到 `/app/config`，页面保存的 Key 与角色绑定可持久化；
-  `config/secrets*.json` 同时被 `.gitignore` 与 `.dockerignore` 排除，不会进镜像/仓库。
-- 健康检查：容器每 30s 访问 `/api/models`；查看日志 `docker logs -f nat-triage`。
+  `config/secrets*.json` 与 `config/devices.local.json` 同时被 `.gitignore` 与 `.dockerignore` 排除，
+  不会进镜像/仓库。`docker compose` 默认不传密码，需在 compose 的 `environment` 中补
+  `NAT_ADMIN_PASSWORD`，或使用 `docker run -e`。
+- 健康检查：容器每 30s 访问无需登录的 `/api/version`（未登录访问 `/api/models` 会得到 401，
+  不能再拿来探活）；查看日志 `docker logs -f nat-triage`。
 
 ## 输入格式
 

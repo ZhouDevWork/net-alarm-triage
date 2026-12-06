@@ -20,6 +20,7 @@ from .agents.base import Outcome
 from .analyzer import render_report
 from .audit import AuditLog
 from .evidence import Bundle, parse_device_output
+from .limits import Limits, load_limits
 from .llm import LLMClient
 from .models import parse_alarms, parse_meta
 from .rules import RuleSet, load_commands, load_rules
@@ -126,9 +127,15 @@ def run(
     audit: AuditLog | None = None,
     use_llm: bool = True,
     allow_sensitive: bool = False,
+    limits: Limits | None = None,
 ) -> RunResult:
     """纯内存入口：依次调用四个 Agent，返回完整结果。"""
+    limits = limits or load_limits()
     alarms, rejected = parse_alarms(alarms_payload)
+    if len(alarms) > limits.max_alarms:
+        raise ValueError(
+            f"告警条数 {len(alarms)} 超过单批上限 {limits.max_alarms}，请分批分析"
+        )
     meta = parse_meta(meta_payload)
     bundle: Bundle = parse_device_output(devices_payload)
     rule_set = rules if rules is not None else load_rules(rule_path)
@@ -145,7 +152,12 @@ def run(
         client=client,
         audit=audit_log,
         use_llm=llm_ready,
+        limits=limits,
     )
+    if len(route_result.groups) > limits.max_groups:
+        raise ValueError(
+            f"分组数 {len(route_result.groups)} 超过单次上限 {limits.max_groups}，请分批分析"
+        )
     log.info(
         "路由完成：有效 %d 条，丢弃 %d 条，分组 %d 个，status=%s，来源=%s",
         len(alarms) - len(route_result.dropped),
@@ -165,6 +177,7 @@ def run(
         client=client,
         audit=audit_log,
         use_llm=llm_ready,
+        limits=limits,
     )
     analyze_outcomes = {
         analysis.group.group_id: outcome

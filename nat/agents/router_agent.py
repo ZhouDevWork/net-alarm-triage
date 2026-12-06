@@ -10,6 +10,7 @@ from typing import Any, Sequence
 
 from .. import prompts
 from ..audit import AuditLog
+from ..limits import Limits, clip
 from ..llm import LLMClient
 from ..models import Alarm, Rejected
 from ..router import Group, RouteResult, _build_tool_calls, route as rule_route
@@ -108,18 +109,38 @@ def _rebuild(
     return contract, result
 
 
-def _alarm_payload(alarms: Sequence[Alarm]) -> list[dict[str, Any]]:
-    return [
-        {
-            "alarm_id": alarm.alarm_id,
-            "device_name": alarm.device_name,
-            "alarm_time": alarm.alarm_time.strftime("%Y-%m-%d %H:%M:%S"),
-            "title": alarm.title,
-            "detail": alarm.detail[:300],
-            "severity": alarm.severity,
-        }
-        for alarm in alarms
-    ]
+def _alarm_payload(
+    alarms: Sequence[Alarm], limits: Limits, audit: AuditLog | None = None
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """拼提示词前做粗粒度裁剪：告警条数、单条 detail、已知设备名分别设上限。"""
+    selected = list(alarms)[: limits.max_alarms]
+    payload = []
+    clipped = 0
+    for alarm in selected:
+        title = clip(alarm.title, 120)
+        detail = clip(alarm.detail, limits.max_alarm_detail_chars)
+        if len(alarm.detail) > limits.max_alarm_detail_chars:
+            clipped += 1
+        payload.append(
+            {
+                "alarm_id": alarm.alarm_id,
+                "device_name": alarm.device_name,
+                "alarm_time": alarm.alarm_time.strftime("%Y-%m-%d %H:%M:%S"),
+                "title": title,
+                "detail": detail,
+                "severity": alarm.severity,
+            }
+        )
+    devices = sorted({alarm.device_name for alarm in selected})
+    devices = devices[: limits.max_device_list]
+    notes = []
+    if len(alarms) > limits.max_alarms:
+        notes.append(f"告警条数超出上限，仅提交前 {limits.max_alarms} 条")
+    if clipped:
+        notes.append(f"{clipped} 条告警 detail 已截断到 {limits.max_alarm_detail_chars} 字符")
+    if notes and audit is not None:
+        audit.add(step="truncate", error="路由输入已裁剪：" + "；".join(notes))
+    return payload, devices
 
 
 def route(
@@ -131,8 +152,10 @@ def route(
     client: LLMClient | None = None,
     audit: AuditLog | None = None,
     use_llm: bool = True,
+    limits: Limits | None = None,
 ) -> tuple[dict[str, Any], RouteResult, Outcome]:
     """返回 (契约, 路由结果, 来源信息)。模型失败静默回退规则版。"""
+    limits = limits or Limits()
     contract, baseline = rule_route(alarms, rules, meta, coverage, rejected)
     if not use_llm or client is None or not client.usable:
         return contract, baseline, Outcome()
@@ -141,8 +164,8 @@ def route(
         return contract, baseline, Outcome()
 
     valid_ids = {alarm.alarm_id for alarm in active}
-    devices = sorted({alarm.device_name for alarm in active})
-    system, user = prompts.router_messages(_alarm_payload(active), devices)
+    alarm_payload, devices = _alarm_payload(active, limits, audit)
+    system, user = prompts.router_messages(alarm_payload, devices)
     try:
         parsed, outcome = call_model(
             client, "router", system, user, lambda raw: _parse(raw, valid_ids),

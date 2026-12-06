@@ -43,6 +43,10 @@ class AgentRun:
     result: Result
     rounds: list[AgentStep] = field(default_factory=list)
     stopped_reason: str = ""
+    #: 本轮及之前已申请过、但始终没有拿到可用回显的 (设备, 意图)
+    failed_evidence: list[dict[str, str]] = field(default_factory=list)
+    #: 已申请过的 (设备, 意图)，用于后续轮次去重，避免同一失败持续空转
+    attempted: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def status(self) -> str:
@@ -53,6 +57,8 @@ class AgentRun:
             "status": self.status,
             "stopped_reason": self.stopped_reason,
             "rounds": [step.to_dict() for step in self.rounds],
+            "failed_evidence": self.failed_evidence,
+            "attempted": self.attempted,
         }
 
     def write(self, out_dir: str) -> dict[str, Any]:
@@ -66,6 +72,36 @@ def _device_map(payload: Any) -> dict[str, Any]:
         return {}
     devices = payload.get("devices", payload)
     return devices if isinstance(devices, dict) else {}
+
+
+def _collect_key(call: Any) -> tuple[str, str] | None:
+    """从工具调用里取 (设备, 意图)；只处理 device_read_collect，其它调用不参与去重。"""
+    if not isinstance(call, dict) or call.get("tool_name") != "device_read_collect":
+        return None
+    params = call.get("params")
+    if not isinstance(params, dict):
+        return None
+    device = str(params.get("device_name") or "").strip()
+    intent = str(params.get("intent") or "").strip()
+    return (device, intent) if device and intent else None
+
+
+def _key_label(key: tuple[str, str]) -> str:
+    return f"{key[0]}/{key[1]}"
+
+
+def _evidence_ok(extra: Any, key: tuple[str, str]) -> bool:
+    """判断本轮回显是否真的补齐了该 (设备, 意图)：状态 ok 且原文非空。"""
+    entry = _device_map(extra).get(key[0])
+    if not isinstance(entry, dict):
+        return False
+    intents = entry.get("intents")
+    if not isinstance(intents, dict):
+        return False
+    item = intents.get(key[1])
+    if not isinstance(item, dict):
+        return False
+    return item.get("status") == "ok" and bool(str(item.get("raw") or "").strip())
 
 
 def merge_device_payloads(base: Any, extra: Any) -> dict[str, Any]:
@@ -112,6 +148,15 @@ def run_agent(
     devices = devices_payload
     steps: list[AgentStep] = []
     reason = ""
+    attempted: dict[tuple[str, str], str] = {}  # (device,intent) -> 最近一次结果
+    failed: dict[tuple[str, str], str] = {}
+
+    def _missing() -> str:
+        if not failed:
+            return ""
+        return "；始终未补齐：" + "、".join(
+            f"{_key_label(key)}（{status}）" for key, status in failed.items()
+        )
 
     for round_no in range(1, max_rounds + 1):
         if use_llm and client is not None:
@@ -144,24 +189,68 @@ def run_agent(
         steps.append(AgentStep(round_no, result.contract["status"], calls, len(result.analyses)))
 
         if result.contract["status"] != "need_collect":
-            reason = "证据充足，结束采集"
+            reason = "证据充足，结束采集" + _missing()
             break
         if not calls:
-            reason = "状态为 need_collect 但未给出工具调用，停止"
+            reason = "状态为 need_collect 但未给出工具调用，停止" + _missing()
             break
+
+        # 只对 device_read_collect 去重；alarm_meta_query 不触发采集，不参与重复申请判断。
+        keys = [key for key in (_collect_key(call) for call in calls) if key is not None]
+        new_calls = [
+            call for call in calls
+            if (_collect_key(call) is None or _collect_key(call) not in attempted)
+        ]
+        repeats = [key for key in keys if key in attempted]
+
         if collector is None:
             reason = f"缺少采集器：{len(calls)} 项证据未补齐"
             break
         if round_no >= max_rounds:
-            reason = f"达到最大轮次 {max_rounds}：仍有 {len(calls)} 项证据未补齐"
+            reason = f"达到最大轮次 {max_rounds}：仍有 {len(calls)} 项证据未补齐" + _missing()
+            break
+        if not new_calls:
+            detail = "、".join(_key_label(key) for key in repeats) or "（无新的采集意图）"
+            reason = f"以下证据已尝试采集且失败，不再重复申请：{detail}" + _missing()
+            if audit is not None:
+                audit.add(step="collect", error=f"跳过重复补采：{detail}"[:200])
+            log.info("第 %d 轮无新的采集目标，停止（已尝试 %d 项）", round_no, len(attempted))
             break
 
-        extra = collector(calls, round_no)
+        for call in new_calls:
+            key = _collect_key(call)
+            if key is not None:
+                attempted[key] = "pending"
+
+        extra = collector(new_calls, round_no)
         if not extra:
-            reason = f"采集器第 {round_no} 轮未返回数据：{len(calls)} 项证据未补齐"
+            reason = f"采集器第 {round_no} 轮未返回数据：{len(new_calls)} 项证据未补齐" + _missing()
             break
+        for call in new_calls:
+            key = _collect_key(call)
+            if key is None:
+                continue
+            if _evidence_ok(extra, key):
+                attempted[key] = "ok"
+                failed.pop(key, None)
+            else:
+                attempted[key] = "failed"
+                failed[key] = "采集失败或无回显"
         devices = merge_device_payloads(devices, extra)
-        log.info("第 %d 轮补采 %d 项，已合并回显并重新推理", round_no, len(calls))
+        log.info("第 %d 轮补采 %d 项（累计尝试 %d 项），已合并回显并重新推理",
+                 round_no, len(new_calls), len(attempted))
 
     log.info("Agent 结束：%s（%d 轮）", reason, len(steps))
-    return AgentRun(result=result, rounds=steps, stopped_reason=reason)
+    return AgentRun(
+        result=result,
+        rounds=steps,
+        stopped_reason=reason,
+        failed_evidence=[
+            {"device": key[0], "intent": key[1], "status": status}
+            for key, status in failed.items()
+        ],
+        attempted=[
+            {"device": key[0], "intent": key[1], "status": status}
+            for key, status in attempted.items()
+        ],
+    )

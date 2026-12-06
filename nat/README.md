@@ -34,6 +34,8 @@ devices.json ┘                                                         │
 | `llm.py` | OpenAI 兼容适配层（主/备回退、重试、JSON 抽取） | `LLMClient` / `load_registry` |
 | `prompts.py` | 四个 Agent 的系统提示词 + 不可信数据包裹 | `router_messages` 等 |
 | `secrets.py` | Key 读取（env > 本地文件）、脱敏、交互录入 | `resolve_keys` / `prompt_for_keys` |
+| `auth.py` | v27：本机登录密码来源、内存会话与 Cookie Token 校验 | `SessionStore` |
+| `limits.py` | v27：告警/分组/提示词字符预算的加载、裁剪与审计 | `load_limits` / `clip` |
 | `audit.py` | 白名单审计（只记 provider/model/延迟，永不记 Key） | `AuditLog.add` |
 | `agents/` | 四个 Agent 的“规则基线 + 模型增强”实现 | 见 `agents/README.md` |
 | `web/` | 本机只读 WebUI | 见 `web/README.md` |

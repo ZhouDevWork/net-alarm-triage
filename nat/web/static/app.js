@@ -5,13 +5,27 @@ const $ = (id) => document.getElementById(id);
 
 /* ---------- 通用 ---------- */
 
+// 统一的登录态失效处理：清掉本地临时状态并回到登录页。
+// 放在 fetch 封装里，所有接口共用，避免漏掉某个 401 分支。
+function handleUnauthorized(message) {
+  try {
+    sessionStorage.clear();
+  } catch (err) {
+    /* 隐私模式等场景下 sessionStorage 不可用，忽略即可 */
+  }
+  location.replace("/login");
+  throw new Error(message || "未登录或会话已过期，请先登录");
+}
+
 async function postJSON(path, payload) {
   const resp = await fetch(path, {
     method: "POST",
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   const data = await resp.json().catch(() => ({ error: "响应不是 JSON" }));
+  if (resp.status === 401) return handleUnauthorized(data.error);
   if (!resp.ok) {
     throw new Error(data.error || `请求失败（HTTP ${resp.status}）`);
   }
@@ -19,8 +33,12 @@ async function postJSON(path, payload) {
 }
 
 async function getJSON(path) {
-  const resp = await fetch(path, { headers: { Accept: "application/json" } });
+  const resp = await fetch(path, {
+    credentials: "same-origin",
+    headers: { Accept: "application/json" },
+  });
   const data = await resp.json().catch(() => ({ error: "响应不是 JSON" }));
+  if (resp.status === 401) return handleUnauthorized(data.error);
   if (!resp.ok) {
     throw new Error(data.error || `请求失败（HTTP ${resp.status}）`);
   }
@@ -51,6 +69,25 @@ document.querySelectorAll(".tab").forEach((tab) => {
     if (tab.dataset.tab === "collect") loadInventory();
     if (tab.dataset.tab === "changelog") loadChangelog();
   });
+});
+
+/* ---------- 退出登录 ---------- */
+
+$("btn-logout").addEventListener("click", async () => {
+  const button = $("btn-logout");
+  button.disabled = true;
+  try {
+    await postJSON("/api/logout", {});
+  } catch (err) {
+    /* 退出接口失败（含会话已过期）也回登录页，不把用户留在需要登录的页面 */
+  } finally {
+    try {
+      sessionStorage.clear();
+    } catch (err) {
+      /* 忽略不可用的 sessionStorage */
+    }
+    location.replace("/login");
+  }
 });
 
 /* ---------- 文件读取 ---------- */
@@ -348,6 +385,268 @@ $("command-input").addEventListener("keydown", (event) => {
 /* ---------- 模型设置 ---------- */
 
 let modelState = null;
+let catalogVendors = [];
+let editingProvider = null;
+const catalogCache = {};
+
+// 仅当 GET /api/models/catalog 不可用时使用；只保留 id + label，不复制第二份默认配置。
+const VENDOR_FALLBACK = [
+  { id: "openai", label: "OpenAI" },
+  { id: "anthropic", label: "Anthropic" },
+  { id: "kimi", label: "Kimi" },
+  { id: "qwen", label: "通义千问" },
+  { id: "deepseek", label: "DeepSeek" },
+  { id: "bedrock", label: "Amazon Bedrock" },
+];
+
+const RETRY_LABELS = { default: "默认", none: "不重试", strong: "加强" };
+const CUSTOM_ERROR_IDS = [
+  "err-np-name",
+  "err-np-label",
+  "err-np-base-url",
+  "err-np-protocol",
+  "err-np-api-key",
+  "err-np-model",
+  "err-np-temperature",
+];
+
+function providerByName(name) {
+  return modelState && modelState.providers
+    ? modelState.providers.find((p) => p.name === name) || null
+    : null;
+}
+
+function retryLabel(value) {
+  return RETRY_LABELS[value] || value || "默认";
+}
+
+function setFieldError(id, message) {
+  const node = $(id);
+  if (!node) return;
+  node.textContent = message || "";
+  node.hidden = !message;
+}
+
+function clearCustomErrors() {
+  CUSTOM_ERROR_IDS.forEach((id) => setFieldError(id, ""));
+}
+
+function validBaseUrl(value) {
+  try {
+    const url = new URL(value);
+    const path = url.pathname.replace(/\/+$/, "");
+    return (url.protocol === "http:" || url.protocol === "https:") && path.endsWith("/v1");
+  } catch (err) {
+    return false;
+  }
+}
+
+function resetCatalogPicker(selectId, hintId, placeholder) {
+  const select = $(selectId);
+  select.innerHTML = "";
+  const opt = el("option", "", placeholder);
+  opt.value = "";
+  select.appendChild(opt);
+  select.disabled = true;
+  $(hintId).textContent = "";
+  select.onchange = null;
+}
+
+function fillCatalogSelect(select, hint, models, modelInput) {
+  select.innerHTML = "";
+  if (!models.length) {
+    const opt = el("option", "", "模型目录为空");
+    opt.value = "";
+    select.appendChild(opt);
+    select.disabled = true;
+    hint.textContent = "模型目录为空；仍可手动填写模型 ID。";
+    return;
+  }
+  models.forEach((name) => {
+    const opt = el("option", "", name);
+    opt.value = name;
+    select.appendChild(opt);
+  });
+  select.disabled = false;
+  const current = modelInput.value.trim();
+  select.value = models.includes(current) ? current : models[0];
+  modelInput.value = select.value;
+  hint.textContent = `已获取 ${models.length} 个模型；目录外 ID 仍可直接发送。`;
+  select.onchange = () => {
+    modelInput.value = select.value;
+  };
+}
+
+async function loadVendorCatalog() {
+  try {
+    const data = await getJSON("/api/models/catalog");
+    const vendors = Array.isArray(data.vendors) ? data.vendors : [];
+    if (!vendors.length) throw new Error("厂商目录为空");
+    catalogVendors = vendors;
+    $("ms-catalog-status").textContent = "";
+  } catch (err) {
+    catalogVendors = VENDOR_FALLBACK.slice();
+    $("ms-catalog-status").textContent =
+      `未能读取厂商目录（${err.message}）；已使用内置兜底列表，请手动填写 API 地址与模型名。`;
+  }
+  Object.keys(catalogCache).forEach((key) => delete catalogCache[key]);
+  catalogVendors.forEach((vendor) => {
+    catalogCache[vendor.id] = vendor;
+  });
+  fillVendorOptions();
+}
+
+function fillVendorOptions() {
+  const select = $("ms-vendor");
+  const previous = select.value;
+  select.innerHTML = "";
+  catalogVendors.forEach((vendor) => {
+    const opt = el("option", "", vendor.label || vendor.id);
+    opt.value = vendor.id;
+    select.appendChild(opt);
+  });
+  if (!catalogVendors.length) return;
+  const chosen = catalogVendors.some((vendor) => vendor.id === previous)
+    ? previous
+    : catalogVendors[0].id;
+  select.value = chosen;
+  applyVendor(chosen);
+}
+
+function applyVendor(id) {
+  const vendor = catalogCache[id] || {};
+  $("ms-vendor-label").value = vendor.label || "";
+  $("ms-vendor-model").value = vendor.model || "";
+  $("ms-vendor-base-url").value = vendor.base_url || "";
+  $("ms-vendor-protocol").value = vendor.protocol || "openai";
+  $("ms-vendor-env-hint").textContent = vendor.env_hint || "";
+
+  const keyInput = $("ms-vendor-key");
+  keyInput.placeholder = vendor.env_name
+    ? `留空使用环境变量 ${vendor.env_name}`
+    : "留空表示稍后再填";
+
+  const hint = $("ms-vendor-key-hint");
+  hint.className = "hint";
+  if (vendor.env_name && vendor.env_available === false) {
+    hint.textContent = `未检测到环境变量 ${vendor.env_name}；请填写 API 密钥，或设置该环境变量后重启服务。`;
+    hint.classList.add("warn-text");
+  } else if (vendor.env_name) {
+    hint.textContent = `环境变量 ${vendor.env_name} 已就绪，密钥可留空。`;
+  } else {
+    hint.textContent = "";
+  }
+
+  const unsupported = $("ms-vendor-supported");
+  unsupported.hidden = vendor.supported !== false;
+  unsupported.textContent = unsupported.hidden
+    ? ""
+    : "该厂商当前版本暂未支持，保存后不会参与实际调用。";
+
+  resetCatalogPicker("ms-vendor-catalog-select", "ms-vendor-catalog-hint", "尚未获取模型目录");
+  renderVendorKeyState();
+}
+
+function renderVendorKeyState() {
+  const tag = $("ms-vendor-key-state");
+  const provider = providerByName($("ms-vendor").value);
+  if (provider && provider.has_key) {
+    tag.textContent = `已配置 ${provider.masked_key || ""}`.trim();
+    tag.className = "tag ok-tag";
+  } else {
+    tag.textContent = "未配置";
+    tag.className = "tag";
+  }
+}
+
+function switchSubtab(name) {
+  document.querySelectorAll(".subtab").forEach((tab) => {
+    const active = tab.dataset.subtab === name;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll(".subpanel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `subpanel-${name}`);
+  });
+}
+
+document.querySelectorAll(".subtab").forEach((tab) => {
+  tab.addEventListener("click", () => switchSubtab(tab.dataset.subtab));
+});
+
+$("ms-vendor").addEventListener("change", () => applyVendor($("ms-vendor").value));
+
+$("np-protocol").addEventListener("change", () => {
+  $("np-protocol-warn").hidden = $("np-protocol").value === "openai";
+});
+
+function resetCustomForm() {
+  ["np-name", "np-label", "np-base-url", "np-model", "np-temperature", "np-api-key"].forEach(
+    (id) => ($(id).value = "")
+  );
+  $("np-name").readOnly = false;
+  $("np-protocol").value = "openai";
+  $("np-protocol-warn").hidden = true;
+  $("np-key-state").textContent = "未配置";
+  $("np-key-state").className = "tag";
+  resetCatalogPicker("ms-custom-catalog-select", "ms-custom-catalog-hint", "尚未获取模型目录");
+  clearCustomErrors();
+  editingProvider = null;
+}
+
+async function fetchVendorModels() {
+  const btn = $("ms-vendor-catalog-fetch");
+  const select = $("ms-vendor-catalog-select");
+  const hint = $("ms-vendor-catalog-hint");
+  const name = $("ms-vendor").value;
+  if (!name) return;
+  btn.disabled = true;
+  hint.className = "hint";
+  hint.textContent = "获取中…";
+  try {
+    const data = await postJSON("/api/models/catalog", { name });
+    fillCatalogSelect(select, hint, data.models || [], $("ms-vendor-model"));
+  } catch (err) {
+    resetCatalogPicker("ms-vendor-catalog-select", "ms-vendor-catalog-hint", "无法获取模型目录");
+    hint.textContent =
+      `获取失败：${err.message}；模型选择器中将不显示任何模型；目录外 ID 仍可直接发送。`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function fetchCustomModels() {
+  const btn = $("ms-custom-catalog-fetch");
+  const select = $("ms-custom-catalog-select");
+  const hint = $("ms-custom-catalog-hint");
+  const name = $("np-name").value.trim();
+  const baseUrl = $("np-base-url").value.trim();
+  if (!name || !baseUrl) {
+    hint.className = "hint";
+    hint.textContent = "先填写 Provider ID 与 API 地址，再获取模型目录。";
+    return;
+  }
+  btn.disabled = true;
+  hint.className = "hint";
+  hint.textContent = "获取中…";
+  try {
+    const data = await postJSON("/api/models/catalog", {
+      name,
+      base_url: baseUrl,
+      protocol: $("np-protocol").value,
+    });
+    fillCatalogSelect(select, hint, data.models || [], $("np-model"));
+  } catch (err) {
+    resetCatalogPicker("ms-custom-catalog-select", "ms-custom-catalog-hint", "无法获取模型目录");
+    hint.textContent =
+      `获取失败：${err.message}；模型选择器中将不显示任何模型；目录外 ID 仍可直接发送。`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$("ms-vendor-catalog-fetch").addEventListener("click", fetchVendorModels);
+$("ms-custom-catalog-fetch").addEventListener("click", fetchCustomModels);
 
 async function loadModels() {
   try {
@@ -355,8 +654,14 @@ async function loadModels() {
     modelState = data;
     renderProviders(data);
     renderRoles(data);
-    setStatus($("keys-status"), data.usable ? "已有可用 Key" : "当前无 Key，运行时会回退规则引擎",
-      data.usable ? "ok" : "");
+    renderVendorKeyState();
+    setStatus(
+      $("keys-status"),
+      data.usable
+        ? "已有可用 Key"
+        : "未配置 Key，请填入自己的 API Key；当前无 Key，运行时会回退规则引擎",
+      data.usable ? "ok" : ""
+    );
   } catch (err) {
     setStatus($("keys-status"), err.message, "bad");
   }
@@ -365,26 +670,41 @@ async function loadModels() {
 function renderProviders(data) {
   const tbody = $("provider-table").querySelector("tbody");
   tbody.innerHTML = "";
+  if (!data.providers.length) {
+    const row = el("tr");
+    const cell = el("td", "empty", "尚未配置任何模型服务");
+    cell.colSpan = 6;
+    row.appendChild(cell);
+    tbody.appendChild(row);
+    return;
+  }
   data.providers.forEach((p) => {
     const tr = el("tr");
-    tr.appendChild(el("td", "", `${p.label}（${p.name}）`));
-    tr.appendChild(el("td", "mono", p.model));
+    tr.appendChild(el("td", "", `${p.label || p.name}（${p.name}）`));
+    const modelCell = el("td", "mono", p.model || "—");
+    if (p.supported === false) modelCell.appendChild(el("span", "tag", "暂不支持"));
+    tr.appendChild(modelCell);
+    tr.appendChild(el("td", "", p.protocol || "openai"));
+    tr.appendChild(el("td", "", retryLabel(p.retry)));
     const keyCell = el("td");
-    keyCell.appendChild(el("span", p.has_key ? "tag ok-tag" : "tag", p.has_key ? p.masked_key : "未配置"));
-    tr.appendChild(keyCell);
-    const inputCell = el("td");
-    const input = el("input", "key-input");
-    input.type = "password";
-    input.placeholder = "留空表示不修改";
-    input.dataset.provider = p.name;
-    inputCell.appendChild(input);
-    tr.appendChild(inputCell);
-    // 自定义服务可以删除；内置三家只允许改 Key/配置，避免一键删掉默认链路
-    const opsCell = el("td");
-    if (p.builtin) {
-      opsCell.appendChild(el("span", "hint", "内置"));
+    if (p.has_key) {
+      keyCell.appendChild(el("span", "tag ok-tag", p.masked_key || "已配置"));
+    } else if (p.env_available) {
+      keyCell.appendChild(el("span", "tag ok-tag", "环境变量可用"));
     } else {
+      keyCell.appendChild(el("span", "tag", "未配置"));
+    }
+    tr.appendChild(keyCell);
+    // 自定义服务可以删除；内置厂商只允许改 Key/配置，避免一键删掉默认链路
+    const opsCell = el("td", "ops-cell");
+    const edit = el("button", "ghost", "编辑");
+    edit.type = "button";
+    edit.dataset.provider = p.name;
+    edit.addEventListener("click", () => editProvider(p.name));
+    opsCell.appendChild(edit);
+    if (!p.builtin) {
       const del = el("button", "ghost", "删除");
+      del.type = "button";
       del.dataset.provider = p.name;
       del.addEventListener("click", () => deleteProvider(p.name));
       opsCell.appendChild(del);
@@ -392,6 +712,41 @@ function renderProviders(data) {
     tr.appendChild(opsCell);
     tbody.appendChild(tr);
   });
+}
+
+function editProvider(name) {
+  const p = providerByName(name);
+  if (!p) return;
+  editingProvider = p;
+  if (catalogCache[p.name]) {
+    switchSubtab("vendors");
+    $("ms-vendor").value = p.name;
+    applyVendor(p.name);
+    $("ms-vendor-label").value = p.label || "";
+    $("ms-vendor-model").value = p.model || "";
+    $("ms-vendor-base-url").value = p.base_url || (catalogCache[p.name].base_url || "");
+    $("ms-vendor-protocol").value = p.protocol || "openai";
+    $("ms-vendor-retry").value = p.retry || "default";
+    $("ms-vendor-key").value = "";
+    renderVendorKeyState();
+    $("keys-status").textContent = `正在编辑 ${p.name}；密钥只会显示脱敏值。`;
+    return;
+  }
+  switchSubtab("custom");
+  $("np-name").value = p.name;
+  $("np-name").readOnly = true;
+  $("np-label").value = p.label || "";
+  $("np-base-url").value = p.base_url || "";
+  $("np-model").value = p.model || "";
+  $("np-protocol").value = p.protocol || "openai";
+  $("np-protocol-warn").hidden = $("np-protocol").value === "openai";
+  $("np-temperature").value = p.temperature != null ? String(p.temperature) : "";
+  $("np-api-key").value = "";
+  $("np-key-state").textContent = p.has_key ? `已配置 ${p.masked_key || ""}`.trim() : "未配置";
+  $("np-key-state").className = p.has_key ? "tag ok-tag" : "tag";
+  resetCatalogPicker("ms-custom-catalog-select", "ms-custom-catalog-hint", "尚未获取模型目录");
+  clearCustomErrors();
+  setStatus($("provider-status"), `正在编辑 ${p.name}；保存后覆盖原配置。`, "");
 }
 
 function renderRoles(data) {
@@ -429,53 +784,161 @@ function selectCell(role, field, value, names, required) {
 
 $("btn-save-keys").addEventListener("click", async () => {
   const status = $("keys-status");
-  const keys = {};
-  document.querySelectorAll(".key-input").forEach((input) => {
-    const value = input.value.trim();
-    if (value) keys[input.dataset.provider] = value;
-  });
-  if (!Object.keys(keys).length) {
-    setStatus(status, "没有填写新的 Key", "bad");
+  const button = $("btn-save-keys");
+  const name = $("ms-vendor").value;
+  const label = $("ms-vendor-label").value.trim();
+  const model = $("ms-vendor-model").value.trim();
+  const baseUrl = $("ms-vendor-base-url").value.trim();
+  const protocol = $("ms-vendor-protocol").value.trim() || "openai";
+  const retry = $("ms-vendor-retry").value;
+  const key = $("ms-vendor-key").value.trim();
+
+  if (!name) {
+    setStatus(status, "请先选择厂商", "bad");
     return;
   }
+  if (label.length > 40) {
+    setStatus(status, "显示名称不能超过 40 个字符", "bad");
+    return;
+  }
+  if (!model) {
+    setStatus(status, "模型名不能为空", "bad");
+    return;
+  }
+  if (!/^https?:\/\//i.test(baseUrl)) {
+    setStatus(status, "API 地址需以 http:// 或 https:// 开头", "bad");
+    return;
+  }
+  if (key && (/\s/.test(key) || key.length > 512)) {
+    setStatus(status, "API 密钥不能包含空白字符，且不超过 512 个字符", "bad");
+    return;
+  }
+
+  button.disabled = true;
+  let configSaved = false;
   try {
-    const data = await postJSON("/api/models", { action: "save_keys", keys });
-    document.querySelectorAll(".key-input").forEach((input) => (input.value = ""));
-    setStatus(status, `已保存：${data.saved.join("、")}；${data.summary}`, "ok");
-    loadModels();
+    await postJSON("/api/models", {
+      action: "save_provider",
+      name,
+      label: label || name,
+      base_url: baseUrl,
+      model,
+      protocol,
+      retry,
+    });
+    configSaved = true;
+    if (key) {
+      await postJSON("/api/models", {
+        action: "save_keys",
+        provider: name,
+        key,
+        keys: { [name]: key },
+      });
+    }
+    $("ms-vendor-key").value = "";
+    await loadModels();
+    renderVendorKeyState();
+    setStatus(status, key ? `已保存 ${name} 的配置与 API 密钥` : `已保存 ${name} 的配置`, "ok");
   } catch (err) {
-    setStatus(status, err.message, "bad");
+    setStatus(
+      status,
+      configSaved ? `配置已保存，但密钥保存失败：${err.message}` : err.message,
+      "bad"
+    );
+  } finally {
+    button.disabled = false;
   }
 });
 
 $("btn-save-provider").addEventListener("click", async () => {
   const status = $("provider-status");
-  const body = {
-    action: "save_provider",
-    name: $("np-name").value.trim(),
-    label: $("np-label").value.trim(),
-    base_url: $("np-base-url").value.trim(),
-    model: $("np-model").value.trim(),
-    temperature: $("np-temperature").value.trim(),
-    api_key: $("np-api-key").value.trim(),
-  };
-  if (!body.name || !body.base_url || !body.model) {
-    setStatus(status, "标识名、Base URL、模型名都不能为空", "bad");
+  const button = $("btn-save-provider");
+  clearCustomErrors();
+
+  const name = $("np-name").value.trim();
+  const label = $("np-label").value.trim();
+  const baseUrl = $("np-base-url").value.trim();
+  const model = $("np-model").value.trim();
+  const protocol = $("np-protocol").value;
+  const temperature = $("np-temperature").value.trim();
+  const key = $("np-api-key").value.trim();
+  let valid = true;
+
+  if (!/^[a-z][a-z0-9_-]{1,31}$/.test(name)) {
+    setFieldError("err-np-name", "2-32 位小写字母/数字/下划线/短横线，且以字母开头");
+    valid = false;
+  }
+  if (label.length > 40) {
+    setFieldError("err-np-label", "显示名称不能超过 40 个字符");
+    valid = false;
+  }
+  if (!validBaseUrl(baseUrl)) {
+    setFieldError("err-np-base-url", "API 地址需为 http(s)://…/v1");
+    valid = false;
+  }
+  if (protocol !== "openai") {
+    setFieldError("err-np-protocol", "该协议暂未支持，请选择 OpenAI Chat Completions");
+    valid = false;
+  }
+  if (key && (/\s/.test(key) || key.length > 512)) {
+    setFieldError("err-np-api-key", "API 密钥不能包含空白字符，且不超过 512 个字符");
+    valid = false;
+  }
+  if (!model) {
+    setFieldError("err-np-model", "模型名不能为空");
+    valid = false;
+  }
+  if (temperature) {
+    const value = Number(temperature);
+    if (!Number.isFinite(value) || value < 0 || value > 2) {
+      setFieldError("err-np-temperature", "temperature 需为 0-2 之间的数字");
+      valid = false;
+    }
+  }
+  if (!valid) {
+    setStatus(status, "请修正表单中标出的字段", "bad");
     return;
   }
+
+  const body = {
+    action: "save_provider",
+    name,
+    label,
+    base_url: baseUrl,
+    model,
+    protocol,
+    retry: (editingProvider && editingProvider.name === name && editingProvider.retry) || "default",
+  };
+  if (temperature !== "") body.temperature = temperature;
+
+  button.disabled = true;
+  let configSaved = false;
   try {
     const data = await postJSON("/api/models", body);
+    configSaved = true;
+    if (key) {
+      await postJSON("/api/models", {
+        action: "save_keys",
+        provider: name,
+        key,
+        keys: { [name]: key },
+      });
+    }
     setStatus(
       status,
-      `已保存${data.created ? "新" : ""}模型服务：${data.saved}${data.has_key ? "（Key 已配置）" : "（未配置 Key）"}`,
+      `已保存${data.created ? "新" : ""}模型服务：${data.saved || name}${key ? "（Key 已配置）" : "（未配置 Key）"}`,
       "ok"
     );
-    ["np-name", "np-label", "np-base-url", "np-model", "np-temperature", "np-api-key"].forEach(
-      (id) => ($(id).value = "")
-    );
-    loadModels();
+    resetCustomForm();
+    await loadModels();
   } catch (err) {
-    setStatus(status, err.message, "bad");
+    setStatus(
+      status,
+      configSaved ? `配置已保存，但密钥保存失败：${err.message}` : err.message,
+      "bad"
+    );
+  } finally {
+    button.disabled = false;
   }
 });
 
@@ -483,10 +946,11 @@ async function deleteProvider(name) {
   if (!window.confirm(`确定删除模型服务 ${name}？密钥文件中的对应 Key 也会一并删除。`)) return;
   try {
     const data = await postJSON("/api/models", { action: "delete_provider", name });
-    setStatus($("provider-status"), `已删除 ${data.deleted}，剩余：${data.remaining.join("、")}`, "ok");
+    setStatus($("providers-status"), `已删除 ${data.deleted}，剩余：${data.remaining.join("、")}`, "ok");
+    if (editingProvider && editingProvider.name === name) editingProvider = null;
     loadModels();
   } catch (err) {
-    setStatus($("provider-status"), err.message, "bad");
+    setStatus($("providers-status"), err.message, "bad");
   }
 }
 
@@ -560,15 +1024,24 @@ function renderInventory(data) {
   }
   inventoryDevices.forEach((device, index) => {
     const row = document.createElement("tr");
+    // 后端用 enabled=false 标记已禁用设备：不可勾选、默认不勾选，并在设备名后给出标签。
+    const disabled = device.enabled === false;
     const pick = document.createElement("td");
     const box = document.createElement("input");
     box.type = "checkbox";
-    box.checked = true;
+    box.checked = !disabled;
+    box.disabled = disabled;
     box.dataset.index = String(index);
     box.className = "pick-device";
     pick.appendChild(box);
     row.appendChild(pick);
-    row.appendChild(el("td", "", device.name));
+    const nameCell = el("td");
+    nameCell.appendChild(document.createTextNode(device.name));
+    if (disabled) {
+      nameCell.appendChild(document.createTextNode(" "));
+      nameCell.appendChild(el("span", "tag", "已禁用"));
+    }
+    row.appendChild(nameCell);
     row.appendChild(el("td", "mono", `${device.host}:${device.port}`));
     row.appendChild(el("td", "", device.vendor));
     row.appendChild(el("td", device.has_password ? "ok" : "bad", device.has_password ? "已配置" : "缺密码"));
@@ -605,7 +1078,7 @@ $("btn-collect").addEventListener("click", async () => {
   const status = $("collect-status");
   const box = $("collect-result");
   const names = Array.from(document.querySelectorAll(".pick-device"))
-    .filter((node) => node.checked)
+    .filter((node) => node.checked && !node.disabled)
     .map((node) => inventoryDevices[Number(node.dataset.index)].name);
   const intents = Array.from($("intent-box").querySelectorAll("input[data-intent]"))
     .filter((node) => node.checked)
@@ -671,5 +1144,8 @@ async function loadChangelog() {
   }
 }
 
-/* 首屏载入模型信息（失败不打扰用户） */
-loadModels().catch(() => {});
+/* 首屏载入厂商目录与模型信息（失败不打扰用户） */
+(async () => {
+  await loadVendorCatalog().catch(() => {});
+  await loadModels().catch(() => {});
+})();

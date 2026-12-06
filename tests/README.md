@@ -10,7 +10,7 @@ python -m unittest tests.test_web -v   # 单个文件
 python -m unittest tests.test_analyzer.AnalyzerTest.test_root_and_derived -v
 ```
 
-期望末行 `OK`，当前 184 项。
+期望末行 `OK`（具体用例数不写死，以运行输出为准）。
 
 ## 文件分工
 
@@ -23,13 +23,15 @@ python -m unittest tests.test_analyzer.AnalyzerTest.test_root_and_derived -v
 | `test_evidence.py` | 回显解析（只摘取不补全、采集失败不产出事实） |
 | `test_analyzer.py` | 因果链、根因/衍生、置信度、证据引用、步骤、风险、报告结构 |
 | `test_pipeline.py` | 单轮编排与产物落盘、坏输入 |
-| `test_agent.py` | 闭环补采轮次与合并语义 |
-| `test_llm.py` | 适配层：主备回退、401 立即切换、重试、JSON 抽取（FakeTransport） |
+| `test_agent.py` | 闭环补采轮次与合并语义，补采去重与未补齐证据记录 |
+| `test_llm.py` | 适配层：主备回退、401 立即切换、重试/退避、模型目录拉取、JSON 抽取（FakeTransport） |
 | `test_secrets.py` | Key 读取优先级、脱敏、坏文件容错 |
 | `test_agents.py` | 四 Agent 采用/拒绝/回退、静态闸门优先、审计不含 Key |
 | `test_cli.py` | CLI 退出码与中文错误提示（子进程真实调用） |
-| `test_collect.py` | 设备采集：清单解析、环境变量密码、只读拦截、接口模板跳过、失败隔离、分页命令 |
-| `test_web.py` | 真实起临时端口：状态码、安全头、脱敏落盘、路径穿越、超大请求 |
+| `test_collect.py` | 设备采集：清单解析、环境变量密码、`enable:false` 跳过、只读拦截、接口模板跳过、失败隔离、分页命令 |
+| `test_web.py` | 真实起临时端口：状态码、安全头、脱敏落盘、路径穿越、超大请求、登录后业务接口、模型目录 |
+| `test_auth.py` | 401 矩阵、登录/退出、Cookie 会话、伪造 Token、公开路径 |
+| `test_limits.py` | 上限默认值/覆盖/坏值回退、输入裁剪审计、超限拒绝 |
 
 ## 约定
 

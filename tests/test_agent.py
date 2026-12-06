@@ -9,6 +9,7 @@ from pathlib import Path
 
 from tests import load_sample
 from nat.agent import merge_device_payloads, run_agent
+from nat.audit import AuditLog
 
 
 class AgentTest(unittest.TestCase):
@@ -56,6 +57,75 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(len(run.rounds), 2)
         self.assertEqual(run.status, "need_collect")
         self.assertIn("最大轮次", run.stopped_reason)
+
+    def test_failed_evidence_is_not_requested_again(self) -> None:
+        """同一 (设备, 意图) 失败后不得在下一轮重复申请。"""
+        calls: list[list[dict]] = []
+        # 只返回无关设备，证据始终补不齐，第二轮应因「无新目标」直接停止
+        noise = {"devices": {"Other-SW": {
+            "collection_status": "ok",
+            "intents": {"cpu_memory": {"status": "ok", "raw": "CPU utilization: 10%"}},
+        }}}
+
+        def collector(tool_calls, round_no):
+            calls.append(list(tool_calls))
+            return noise
+
+        audit = AuditLog()
+        with self.assertLogs("nat.agent", level="INFO") as captured:
+            run = run_agent(
+                self.alarms, self.meta, self.devices,
+                collector=collector, max_rounds=4, audit=audit,
+            )
+
+        self.assertEqual(run.status, "need_collect")
+        self.assertEqual(len(calls), 1, "失败的证据不应再次申请采集")
+        expected_failed = sum(
+            1 for call in calls[0] if call.get("tool_name") == "device_read_collect"
+        )
+        self.assertEqual(len(run.failed_evidence), expected_failed)
+        self.assertTrue(run.failed_evidence)
+        self.assertEqual(run.failed_evidence[0]["status"], "采集失败或无回显")
+        self.assertTrue(run.attempted)
+        self.assertIn("不再重复申请", run.stopped_reason)
+        self.assertIn("始终未补齐", run.stopped_reason)
+        # 去重后的 (设备, 意图) 不重复
+        keys = [(item["device"], item["intent"]) for item in run.attempted]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertTrue(any("无新的采集目标" in line for line in captured.output))
+
+        collect_steps = [
+            step for step in audit.to_dict()["steps"]
+            if step.get("step") == "collect" and "跳过重复补采" in str(step.get("error", ""))
+        ]
+        self.assertTrue(collect_steps, "跳过重复补采应写审计")
+
+    def test_same_device_failed_payload_is_kept_once(self) -> None:
+        """采集器返回同设备失败回显：只申请一次，并记录 failed_evidence。"""
+        calls: list[list[dict]] = []
+
+        def collector(tool_calls, round_no):
+            calls.append(list(tool_calls))
+            payload = {"devices": {}}
+            for call in tool_calls:
+                if call.get("tool_name") != "device_read_collect":
+                    continue
+                params = call["params"]
+                payload["devices"].setdefault(
+                    params["device_name"],
+                    {"name": params["device_name"], "collection_status": "ok", "intents": {}},
+                )["intents"][params["intent"]] = {"status": "failed", "raw": ""}
+            return payload
+
+        run = run_agent(
+            self.alarms, self.meta, self.devices,
+            collector=collector, max_rounds=4,
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(run.failed_evidence)
+        self.assertIn("始终未补齐", run.stopped_reason)
+        keys = [(item["device"], item["intent"]) for item in run.attempted]
+        self.assertEqual(len(keys), len(set(keys)))
 
     def test_merge_device_payloads(self) -> None:
         merged = merge_device_payloads(self.devices, self.collect)

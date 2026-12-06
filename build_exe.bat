@@ -41,6 +41,8 @@ mkdir build\config-clean
 copy /y config\rules.json build\config-clean\ >nul
 copy /y config\commands.json build\config-clean\ >nul
 copy /y config\models.json build\config-clean\ >nul
+if exist config\limits.json copy /y config\limits.json build\config-clean\ >nul
+if exist config\devices.example.json copy /y config\devices.example.json build\config-clean\ >nul
 
 echo [3/3] 打包一键启动 exe…
 "%PY%" -m PyInstaller --noconfirm --clean --onefile ^
@@ -55,7 +57,8 @@ if errorlevel 1 goto build_failed
 echo.
 echo 完成：dist\网络告警根因分析Agent.exe
 echo 把 exe 与 config\、samples\ 放在同一目录即可双击启动。
-echo 提示：exe 内只含默认规则，Key 请在页面「模型设置」中填写。
+echo 提示：exe 内不含任何 Key 或设备密码；首次启动请用控制台/日志中的随机密码登录，
+并到「模型设置」填写自己的 API Key。
 pause
 exit /b 0
 

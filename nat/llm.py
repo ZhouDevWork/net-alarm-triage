@@ -32,6 +32,15 @@ MODELS_NAME = "models.json"
 VALID_ROLES = ("router", "analyzer", "summarizer", "safecheck")
 HTTP_TIMEOUT_DEFAULT = 25.0
 
+#: 允许落盘的协议标识；当前只有 OpenAI 兼容协议真正接入了调用层，
+#: 其余协议保留配置位，调用时跳过并回退规则引擎（不伪装成已支持）。
+PROTOCOLS = ("openai", "anthropic", "gemini", "bedrock")
+SUPPORTED_PROTOCOLS = frozenset({"openai"})
+
+#: provider 级重试策略：default=跟随 models.json defaults.retries；
+#: none=不重试；strong=在默认次数上加一次（最多 3 次）。
+RETRY_POLICIES = ("default", "none", "strong")
+
 
 class LLMError(RuntimeError):
     """单次模型调用失败；retryable 决定是否在同 provider 上重试。"""
@@ -57,6 +66,10 @@ class ProviderConfig:
     # 且不接受省略以外的中间值），因此允许按 provider 单独覆盖；
     # 为 None 时表示不发送该字段，由服务端决定默认值。
     temperature: float | None = None
+    # 协议与重试策略是 v27 新增的配置位：协议暂未实现的 provider 不参与调用，
+    # 避免把 OpenAI 报文发给不兼容的端点；重试策略决定同 provider 的重试次数。
+    protocol: str = "openai"
+    retry: str = "default"
 
     @property
     def endpoint(self) -> str:
@@ -86,6 +99,15 @@ class Registry:
             if name and name in self.providers and name not in names:
                 names.append(name)
         return names
+
+    def retries_for(self, name: str) -> int:
+        """按 provider 的 retry 策略换算重试次数（不含首次尝试）。"""
+        policy = self.providers[name].retry if name in self.providers else "default"
+        if policy == "none":
+            return 0
+        if policy == "strong":
+            return min(self.retries + 1, 3)
+        return self.retries
 
 
 @dataclass(frozen=True)
@@ -135,12 +157,20 @@ def registry_from_payload(payload: dict[str, Any]) -> Registry:
         raw_temp = item.get("temperature")
         if raw_temp is not None and not isinstance(raw_temp, (int, float)):
             raise LLMError(f"provider {name} 的 temperature 必须是数字或 null")
+        protocol = str(item.get("protocol") or "openai").strip().lower()
+        if protocol not in PROTOCOLS:
+            raise LLMError(f"provider {name} 的 protocol 非法：{protocol!r}（可选 {', '.join(PROTOCOLS)}）")
+        retry = str(item.get("retry") or "default").strip().lower()
+        if retry not in RETRY_POLICIES:
+            raise LLMError(f"provider {name} 的 retry 非法：{retry!r}（可选 {', '.join(RETRY_POLICIES)}）")
         providers[name] = ProviderConfig(
             name=name,
             label=str(item.get("label", name)),
             base_url=base_url,
             model=model,
             temperature=float(raw_temp) if raw_temp is not None else None,
+            protocol=protocol,
+            retry=retry,
         )
 
     roles: dict[str, RoleBinding] = {}
@@ -235,6 +265,57 @@ def _http_post(url: str, api_key: str, payload: dict[str, Any], timeout: float) 
 Transport = Callable[[str, str, dict[str, Any], float], dict[str, Any]]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """禁止跟随重定向：模型目录请求只打用户填写的地址，不跟着 Location 跳转。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001 - 标准库签名
+        return None
+
+
+def fetch_models(base_url: str, api_key: str, timeout: float = 15.0) -> list[str]:
+    """GET {base_url}/models 拉取模型目录（OpenAI 兼容协议）。
+
+    只对 http(s) 地址生效；返回按字母排序的模型 ID 列表。错误信息不含密钥。
+    该接口仅由本机已登录的管理页面调用，但仍禁止重定向以减少 SSRF 面。
+    """
+    if not base_url.startswith(("http://", "https://")):
+        raise LLMError("模型目录地址必须以 http:// 或 https:// 开头")
+    url = base_url.rstrip("/") + "/models"
+    request = urllib.request.Request(
+        url,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+        },
+    )
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            body = json.loads(response.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:160]
+        except OSError:
+            pass
+        raise LLMError(f"拉取模型目录失败（HTTP {exc.code}）：{detail or exc.reason}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise LLMError(f"拉取模型目录失败：{exc}") from exc
+    except ValueError as exc:
+        raise LLMError(f"模型目录响应不是合法 JSON：{exc}") from exc
+    items = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(items, list):
+        raise LLMError("模型目录响应缺少 data 列表")
+    model_ids = sorted(
+        {str(item.get("id")).strip() for item in items
+         if isinstance(item, dict) and str(item.get("id") or "").strip()}
+    )
+    if not model_ids:
+        raise LLMError("模型目录为空")
+    return model_ids
+
+
 class LLMClient:
     """按角色做“主 → 备 → 失败”的调用器；transport 可注入以便离线测试。"""
 
@@ -252,8 +333,12 @@ class LLMClient:
 
     @property
     def usable(self) -> bool:
-        """至少有一个 provider 配了 key 才值得尝试模型调用。"""
-        return any(key for key in self.keys.values())
+        """至少有一个「协议已接入且配了 key」的 provider 才值得尝试模型调用。"""
+        return any(
+            key and self.registry.providers[name].protocol in SUPPORTED_PROTOCOLS
+            for name, key in self.keys.items()
+            if name in self.registry.providers
+        )
 
     def configured(self) -> dict[str, str]:
         """脱敏后的已配置 provider 摘要，用于启动提示。"""
@@ -304,6 +389,8 @@ class LLMClient:
         cfg = self.registry.providers.get(provider)
         if cfg is None:
             return False, f"未注册的 provider：{provider}", 0
+        if cfg.protocol not in SUPPORTED_PROTOCOLS:
+            return False, f"协议 {cfg.protocol} 暂未支持", 0
         api_key = self.keys.get(provider, "")
         if not api_key:
             return False, "未配置 API Key", 0
@@ -349,9 +436,17 @@ class LLMClient:
                 self._record(step=step, role=role, provider=name, model=provider.model,
                              attempt=0, rule_fallback=True, error="未配置 key", group_id=group_id)
                 continue
+            if provider.protocol not in SUPPORTED_PROTOCOLS:
+                # 协议位已保存但调用层暂未实现：直接跳过，由后续 provider 或规则引擎接手
+                errors.append(f"{name} 协议 {provider.protocol} 暂未支持")
+                self._record(step=step, role=role, provider=name, model=provider.model,
+                             attempt=0, rule_fallback=True,
+                             error=f"协议 {provider.protocol} 暂未支持", group_id=group_id)
+                continue
             effective_temp = provider.temperature if provider.temperature is not None else temp
             omit_temperature = False
-            for attempt in range(1, self.registry.retries + 2):
+            retries = self.registry.retries_for(name)
+            for attempt in range(1, retries + 2):
                 started = time.monotonic()
                 try:
                     text = self._invoke(
@@ -370,7 +465,14 @@ class LLMClient:
                             and not omit_temperature and effective_temp is not None):
                         omit_temperature = True
                         continue
-                    if exc.retryable and attempt <= self.registry.retries:
+                    if exc.retryable and attempt <= retries:
+                        # 简单指数退避：0.5s、1s…，上限 2s；只对 429/5xx/网络等可重试错误生效
+                        delay = min(0.5 * (2 ** (attempt - 1)), 2.0)
+                        logger.warning(
+                            "模型调用可重试错误（provider=%s attempt=%d/%d）：%s；%.1fs 后重试",
+                            name, attempt, retries, exc.message[:120], delay,
+                        )
+                        time.sleep(delay)
                         continue
                     break
                 except Exception as exc:  # noqa: BLE001 - 传输/解析层的非预期异常也要可回退
@@ -382,7 +484,7 @@ class LLMClient:
                                  latency_ms=elapsed, fallback_from=fallback_from, attempt=attempt,
                                  error=message, group_id=group_id)
                     errors.append(f"{name}: {message[:80]}")
-                    if attempt <= self.registry.retries:
+                    if attempt <= retries:
                         continue
                     break
                 elapsed = int((time.monotonic() - started) * 1000)

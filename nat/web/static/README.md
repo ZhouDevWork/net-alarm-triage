@@ -2,9 +2,10 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `index.html` | 顶栏 + 四个 tab：故障分析 / 命令校验 / 模型设置 / 自检 |
-| `app.js` | 事件绑定、上传预校验（仅 `.json`、≤5MB、JSON.parse）、渲染、复制、保存 |
-| `style.css` | 浅色中性主题，CSS 变量；≤720px 响应式 |
+| `index.html` | 顶栏 + 六个 tab：故障分析 / 设备采集 / 命令校验 / 模型设置 / 自检 / 版本历史 |
+| `login.html` / `login.js` | v27：本机登录页；密码提交 `POST /api/login`，失败显示后端错误文案 |
+| `app.js` | 事件绑定、上传预校验（仅 `.json`、≤5MB、JSON.parse）、渲染、复制、保存；所有 fetch 带 `credentials: "same-origin"`，401 跳登录页 |
+| `style.css` | 浅色中性主题，CSS 变量；登录页与双页签沿用同一套变量；≤720px 响应式 |
 
 ## 硬约束
 

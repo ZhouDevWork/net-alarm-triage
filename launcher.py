@@ -37,8 +37,18 @@ def _bundle_dir() -> Path | None:
     return Path(meipass) if meipass else None
 
 
+#: 首次启动只复制这些“无凭据”配置文件；密钥与设备密码一律不带入发布目录
+_SAFE_CONFIG_FILES = (
+    "rules.json",
+    "commands.json",
+    "models.json",
+    "limits.json",
+    "devices.example.json",
+)
+
+
 def _prepare_config(base: Path) -> Path:
-    """确定配置目录，并在首次启动时复制默认配置。"""
+    """确定配置目录，并在首次启动时复制默认配置（绝不复制 secrets/devices.local）。"""
     config_dir = Path(os.environ.get("NAT_DATA_DIR") or base / "config")
     if (config_dir / "rules.json").exists():
         return config_dir
@@ -50,8 +60,12 @@ def _prepare_config(base: Path) -> Path:
             "请确认 config/ 目录与启动程序位于同一目录，或设置 NAT_DATA_DIR 指向配置目录。"
         )
     config_dir.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source, config_dir, dirs_exist_ok=True)
-    print(f"已复制默认配置到 {config_dir}")
+    config_dir.mkdir(parents=True, exist_ok=True)
+    for name in _SAFE_CONFIG_FILES:
+        src = source / name
+        if src.is_file():
+            shutil.copy2(src, config_dir / name)
+    print(f"已复制默认配置到 {config_dir}（密钥/设备密码需在页面或本地清单中自行填写）")
     return config_dir
 
 
@@ -62,7 +76,10 @@ def _setup_logging(base: Path) -> Path:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        handlers=[logging.FileHandler(log_file, encoding="utf-8")],
+        handlers=[
+            logging.FileHandler(log_file, encoding="utf-8"),
+            logging.StreamHandler(),
+        ],
     )
     return log_file
 
@@ -82,6 +99,7 @@ def main() -> int:
     # rules.py / commands.json 的默认路径在打包后会指向临时目录，这里显式改指 exe 同级配置
     os.environ.setdefault("NAT_RULES_PATH", str(config_dir / "rules.json"))
     os.environ.setdefault("NAT_COMMANDS_PATH", str(config_dir / "commands.json"))
+    os.environ.setdefault("NAT_LIMITS_PATH", str(config_dir / "limits.json"))
     if str(base) not in sys.path:
         sys.path.insert(0, str(base))
 
@@ -123,6 +141,7 @@ def main() -> int:
         return 2
 
     url = f"http://127.0.0.1:{port}"
+    print(settings.auth.announce())
     print(f"{APP_NAME} 已启动：{url}")
     print(f"日志：{log_file}")
     print("浏览器未自动打开时，请手动访问上面的地址；按 Ctrl+C 停止服务。")

@@ -11,18 +11,21 @@
     <div class="brand">
       <span class="logo">NAT</span>
       <div>
-        <h1>网络告警根因分析 Agent <span class="ver" id="app-version">v26.1.1</span></h1>
+        <h1>网络告警根因分析 Agent <span class="ver" id="app-version">v27.0.0</span></h1>
         <p class="sub">只读分析 · 只读采集 · 不修改设备配置 · 不保存配置</p>
       </div>
     </div>
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="analyze" role="tab">故障分析</button>
-      <button class="tab" data-tab="collect" role="tab">设备采集</button>
-      <button class="tab" data-tab="check" role="tab">命令校验</button>
-      <button class="tab" data-tab="models" role="tab">模型设置</button>
-      <button class="tab" data-tab="selftest" role="tab">自检</button>
-      <button class="tab" data-tab="changelog" role="tab">版本历史</button>
-    </nav>
+    <div class="topbar-actions">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="analyze" role="tab">故障分析</button>
+        <button class="tab" data-tab="collect" role="tab">设备采集</button>
+        <button class="tab" data-tab="check" role="tab">命令校验</button>
+        <button class="tab" data-tab="models" role="tab">模型设置</button>
+        <button class="tab" data-tab="selftest" role="tab">自检</button>
+        <button class="tab" data-tab="changelog" role="tab">版本历史</button>
+      </nav>
+      <button id="btn-logout" class="ghost" type="button">退出登录</button>
+    </div>
   </header>
 
   <main>
@@ -137,39 +140,147 @@
     </section>
 
     <section id="panel-models" class="panel">
-      <div class="card">
-        <h2>模型与角色绑定</h2>
-        <p class="hint">Key 只会写入本机 <code>config/secrets.local.json</code>（已在 .gitignore 中），页面永远只显示脱敏结果。</p>
-        <table class="table" id="provider-table">
-          <thead>
-            <tr><th>Provider</th><th>模型</th><th>Key 状态</th><th>填写新 Key</th><th>操作</th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-        <div class="actions">
-          <button id="btn-save-keys" class="primary">保存 Key</button>
-          <span id="keys-status" class="status"></span>
+      <div class="subtabs" role="tablist" aria-label="模型供应商配置">
+        <button id="subtab-btn-vendors" class="subtab active" type="button" role="tab"
+                aria-selected="true" aria-controls="subpanel-vendors" data-subtab="vendors">第三方模型提供商</button>
+        <button id="subtab-btn-custom" class="subtab" type="button" role="tab"
+                aria-selected="false" aria-controls="subpanel-custom" data-subtab="custom">自定义模型 API</button>
+      </div>
+
+      <div id="subpanel-vendors" class="subpanel active" role="tabpanel" aria-labelledby="subtab-btn-vendors">
+        <div class="card">
+          <h2>第三方模型提供商</h2>
+          <p class="hint">选择厂商后自动带出默认地址与模型；Key 只会写入本机 <code>config/secrets.local.json</code>（已在 .gitignore 中），页面永远只显示脱敏结果。</p>
+          <div class="form-grid">
+            <label>厂商
+              <select id="ms-vendor"></select>
+            </label>
+            <label>显示名称
+              <input id="ms-vendor-label" maxlength="40" placeholder="例如 OpenAI">
+            </label>
+            <label>模型名
+              <input id="ms-vendor-model" placeholder="例如 gpt-4o-mini">
+            </label>
+            <label>重试策略
+              <select id="ms-vendor-retry">
+                <option value="default">默认（仅临时错误）</option>
+                <option value="none">不重试</option>
+                <option value="strong">加强重试</option>
+              </select>
+            </label>
+            <label class="wide">API 密钥
+              <input id="ms-vendor-key" type="password" autocomplete="new-password">
+              <span class="form-inline">
+                <span id="ms-vendor-key-state" class="tag">未配置</span>
+                <span id="ms-vendor-key-hint" class="hint"></span>
+              </span>
+            </label>
+          </div>
+          <p id="ms-catalog-status" class="hint"></p>
+          <details class="adv-box">
+            <summary>自定义设置</summary>
+            <div class="form-grid">
+              <label class="wide">API 地址
+                <input id="ms-vendor-base-url" placeholder="由供方配置地址">
+                <span id="ms-vendor-env-hint" class="hint"></span>
+              </label>
+              <label>API 协议
+                <input id="ms-vendor-protocol" readonly>
+              </label>
+              <label class="wide">模型目录
+                <span class="catalog-row">
+                  <button id="ms-vendor-catalog-fetch" class="ghost" type="button">获取可用模型</button>
+                  <select id="ms-vendor-catalog-select" disabled>
+                    <option value="">尚未获取模型目录</option>
+                  </select>
+                </span>
+                <span id="ms-vendor-catalog-hint" class="hint"></span>
+              </label>
+            </div>
+          </details>
+          <span id="ms-vendor-supported" class="hint warn-text" hidden></span>
+          <div class="actions">
+            <button id="btn-save-keys" class="primary" type="button">保存密钥</button>
+            <span id="keys-status" class="status"></span>
+          </div>
         </div>
       </div>
-      <div class="card">
-        <h2>新增自定义模型服务</h2>
-        <p class="hint">
-          任何 OpenAI 兼容端点（自建网关、代理、其它厂商）都可以接入：填好标识、Base URL 与模型名即可，
-          保存后可在下方「角色绑定」中选为主模型或备选。Key 同样只写入本机密钥文件，页面只显示脱敏值。
-        </p>
-        <div class="form-grid">
-          <label>标识名<input id="np-name" placeholder="例如 my-gateway（小写字母/数字/_/-）"></label>
-          <label>显示名称<input id="np-label" placeholder="例如 自建网关"></label>
-          <label class="wide">Base URL<input id="np-base-url" placeholder="https://example.com/v1"></label>
-          <label>模型名<input id="np-model" placeholder="例如 deepseek-v4.1-flash"></label>
-          <label>temperature（可选）<input id="np-temperature" placeholder="留空用默认值"></label>
-          <label class="wide">API Key（可选）<input id="np-api-key" type="password" placeholder="留空表示稍后再填"></label>
-        </div>
-        <div class="actions">
-          <button id="btn-save-provider" class="primary">保存模型服务</button>
-          <span id="provider-status" class="status"></span>
+
+      <div id="subpanel-custom" class="subpanel" role="tabpanel" aria-labelledby="subtab-btn-custom">
+        <div class="card">
+          <h2>自定义模型 API</h2>
+          <p class="hint">
+            任何 OpenAI 兼容端点（自建网关、代理、其它厂商）都可以接入：填好标识、API 地址与模型名即可。
+            Key 同样只写入本机密钥文件，页面只显示脱敏值。
+          </p>
+          <div class="form-grid">
+            <label>Provider ID
+              <input id="np-name" placeholder="例如 my-gateway">
+              <span class="hint">在请求中唯一标识该提供商，并用于派生凭据名</span>
+              <span id="err-np-name" class="field-error" hidden></span>
+            </label>
+            <label>显示名称
+              <input id="np-label" maxlength="40" placeholder="例如 自建网关">
+              <span id="err-np-label" class="field-error" hidden></span>
+            </label>
+            <label class="wide">API 地址
+              <input id="np-base-url" placeholder="https://example.com/v1">
+              <span id="err-np-base-url" class="field-error" hidden></span>
+            </label>
+            <label>API 协议
+              <select id="np-protocol">
+                <option value="openai" selected>OpenAI Chat Completions</option>
+                <option value="anthropic">Anthropic Messages（暂未支持）</option>
+                <option value="gemini">Gemini（暂未支持）</option>
+                <option value="bedrock">Amazon Bedrock（暂未支持）</option>
+              </select>
+              <span id="np-protocol-warn" class="hint warn-text" hidden>该协议暂未支持，请选择 OpenAI Chat Completions</span>
+              <span id="err-np-protocol" class="field-error" hidden></span>
+            </label>
+            <label>API 密钥
+              <input id="np-api-key" type="password" autocomplete="new-password" placeholder="可留空">
+              <span id="np-key-state" class="tag">未配置</span>
+              <span id="err-np-api-key" class="field-error" hidden></span>
+            </label>
+            <label>模型名
+              <input id="np-model" placeholder="例如 deepseek-v4.1-flash">
+              <span id="err-np-model" class="field-error" hidden></span>
+            </label>
+            <label>temperature（可选）
+              <input id="np-temperature" placeholder="留空用默认值">
+              <span id="err-np-temperature" class="field-error" hidden></span>
+            </label>
+            <label class="wide">模型目录
+              <span class="catalog-row">
+                <button id="ms-custom-catalog-fetch" class="ghost" type="button">获取可用模型</button>
+                <select id="ms-custom-catalog-select" disabled>
+                  <option value="">尚未获取模型目录</option>
+                </select>
+              </span>
+              <span id="ms-custom-catalog-hint" class="hint"></span>
+            </label>
+          </div>
+          <div class="actions">
+            <button id="btn-save-provider" class="primary" type="button">保存模型服务</button>
+            <span id="provider-status" class="status"></span>
+          </div>
         </div>
       </div>
+
+      <div class="card">
+        <h2>已配置的模型服务</h2>
+        <p class="hint">Key 状态只显示脱敏值。自定义服务可删除；点击「编辑」把配置载入上方对应表单。</p>
+        <div class="table-wrap">
+          <table class="table" id="provider-table">
+            <thead>
+              <tr><th>Provider</th><th>模型</th><th>协议</th><th>重试</th><th>Key 状态</th><th>操作</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="providers-status" class="status"></p>
+      </div>
+
       <div class="card">
         <h2>角色绑定</h2>
         <p class="hint">主模型失败会自动切到备选；两者都不可用时回退规则引擎。修改会写回 <code>config/models.json</code>。</p>
@@ -200,7 +311,7 @@
     <section id="panel-changelog" class="panel">
       <div class="card">
         <h2>版本更新记录</h2>
-        <p class="hint">当前版本 <span id="changelog-version">v26.1.1</span>；内容读取自仓库根目录的 <code>CHANGELOG.md</code>。</p>
+        <p class="hint">当前版本 <span id="changelog-version">v27.0.0</span>；内容读取自仓库根目录的 <code>CHANGELOG.md</code>。</p>
         <div id="changelog-body" class="changelog"></div>
       </div>
     </section>
@@ -208,7 +319,7 @@
 
   <footer class="foot">
     本工具只做只读分析与只读采集，结论不能替代现场确认；所有命令执行前请人工复核。
-    <span class="foot-ver" id="foot-version">v26.1.1</span>
+    <span class="foot-ver" id="foot-version">v27.0.0</span>
   </footer>
 
   <script src="/static/app.js"></script>

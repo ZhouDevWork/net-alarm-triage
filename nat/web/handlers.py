@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import __version__, collect, llm, models, orchestrator, safecheck, secrets
+from .. import __version__, auth, collect, limits as limits_mod, llm, models, orchestrator, safecheck, secrets
 from ..agents import safecheck_agent
 
 log = logging.getLogger("nat.web")
@@ -26,6 +26,59 @@ MAX_COMMAND_LEN = 256
 
 #: 内置 provider：前端显示"内置"标记，仍允许改 Key/Base URL，但不提供一键删除
 BUILTIN_PROVIDERS = ("deepseek", "qwen", "kimi")
+
+#: 第三方提供商目录（页签一的下拉数据）。默认值只用于引导用户，
+#: 保存后以 models.json 为准；protocol 暂未实现的厂商会标记 supported=False。
+PROVIDER_CATALOG = (
+    {
+        "id": "openai",
+        "label": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4.1-mini",
+        "protocol": "openai",
+        "env_hint": "",
+    },
+    {
+        "id": "anthropic",
+        "label": "Anthropic",
+        "base_url": "https://api.anthropic.com/v1",
+        "model": "claude-sonnet-4-5",
+        "protocol": "anthropic",
+        "env_hint": "",
+    },
+    {
+        "id": "kimi",
+        "label": "Kimi（Moonshot）",
+        "base_url": "https://api.moonshot.cn/v1",
+        "model": "kimi-k3.1-pro",
+        "protocol": "openai",
+        "env_hint": "",
+    },
+    {
+        "id": "qwen",
+        "label": "通义千问（DashScope）",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "model": "qwen3.8-max-0902",
+        "protocol": "openai",
+        "env_hint": "",
+    },
+    {
+        "id": "deepseek",
+        "label": "DeepSeek",
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-chat",
+        "protocol": "openai",
+        "env_hint": "",
+    },
+    {
+        "id": "bedrock",
+        "label": "Amazon Bedrock",
+        "base_url": "https://bedrock-runtime.us-east-1.amazonaws.com",
+        "model": "us.amazon.nova-pro-v1:0",
+        "protocol": "bedrock",
+        "env_hint": "AWS_REGION / AWS_DEFAULT_REGION 可覆盖地址与区域；留空密钥时使用 AWS_BEARER_TOKEN_BEDROCK",
+    },
+)
 
 #: 自定义 provider 标识：小写字母开头，2–32 位，只含字母/数字/下划线/连字符。
 #: 限制字符集是为了能安全映射到环境变量 NAT_<NAME>_API_KEY，并避免审计字段混乱。
@@ -44,6 +97,13 @@ class Settings:
     allow_sensitive: bool = False
     inventory_path: Path | None = None
     changelog_path: Path | None = None
+    limits_path: Path | None = None
+    #: 内存会话表；未注入时自动创建（密码取 NAT_ADMIN_PASSWORD，缺失则首启随机生成）
+    auth: auth.SessionStore | None = None
+
+    def __post_init__(self) -> None:
+        if self.auth is None:
+            self.auth = auth.SessionStore()
 
 
 class ApiError(Exception):
@@ -81,6 +141,11 @@ def _require_object(payload: Any, name: str) -> dict[str, Any]:
     return payload
 
 
+def _limits(settings: Settings) -> limits_mod.Limits:
+    """读取输入规模阈值；配置异常时回退代码内默认值，不阻断分析。"""
+    return limits_mod.load_limits(settings.limits_path)
+
+
 def _alarm_list(payload: dict[str, Any]) -> list[Any]:
     """归一告警数组：与命令行共用 models.extract_alarm_items，避免两套判定。"""
     try:
@@ -93,6 +158,12 @@ def handle_analyze(payload: Any, settings: Settings) -> dict[str, Any]:
     """POST /api/analyze：跑完整四 Agent 链路，返回简报/报告/审计摘要。"""
     body = _require_object(payload, "请求体")
     alarms = _alarm_list(body)
+    limit = _limits(settings)
+    if len(alarms) > limit.max_alarms:
+        raise ApiError(
+            f"告警条数 {len(alarms)} 超过单批上限 {limit.max_alarms}，请分批分析"
+            "（阈值见 config/limits.json）"
+        )
     meta = body.get("meta") or None
     devices = body.get("devices") or None
     client = _client(settings)
@@ -106,6 +177,7 @@ def handle_analyze(payload: Any, settings: Settings) -> dict[str, Any]:
             client=client,
             use_llm=client is not None,
             allow_sensitive=settings.allow_sensitive,
+            limits=limit,
         )
     except ValueError as exc:  # InputError/解析错误
         raise ApiError(f"输入不合法：{exc}") from exc
@@ -180,6 +252,12 @@ def handle_models_get(settings: Settings) -> dict[str, Any]:
                 "label": cfg.label,
                 "model": cfg.model,
                 "base_url": cfg.base_url,
+                "protocol": cfg.protocol,
+                "retry": cfg.retry,
+                "temperature": cfg.temperature,
+                "env_name": secrets.env_name(name),
+                "env_available": secrets.env_available(name),
+                "supported": cfg.protocol in llm.SUPPORTED_PROTOCOLS,
                 "has_key": bool(keys.get(name)),
                 "masked_key": secrets.mask_key(keys.get(name, "")),
                 "builtin": name in BUILTIN_PROVIDERS,
@@ -196,9 +274,51 @@ def handle_models_get(settings: Settings) -> dict[str, Any]:
             "timeout_seconds": registry.timeout,
             "retries": registry.retries,
             "temperature": registry.temperature,
+            "protocol": "openai",
+            "retry": "default",
         },
-        "usable": any(keys.values()),
+        "usable": any(
+            keys.get(name) and cfg.protocol in llm.SUPPORTED_PROTOCOLS
+            for name, cfg in registry.providers.items()
+        ),
     }
+
+
+def handle_models_catalog(settings: Settings) -> dict[str, Any]:
+    """GET /api/models/catalog：第三方厂商目录（含环境变量检测结果，不含任何密钥）。"""
+    vendors = []
+    for item in PROVIDER_CATALOG:
+        vendor = dict(item)
+        vendor["env_name"] = secrets.env_name(vendor["id"])
+        vendor["env_available"] = secrets.env_available(vendor["id"])
+        vendor["supported"] = vendor["protocol"] in llm.SUPPORTED_PROTOCOLS
+        vendors.append(vendor)
+    return {"vendors": vendors}
+
+
+def handle_models_catalog_fetch(payload: Any, settings: Settings) -> dict[str, Any]:
+    """POST /api/models/catalog：按已保存 provider 的地址与密钥拉取模型目录。
+
+    只接受已保存的 provider（避免用任意 URL 发起服务端请求），失败不影响配置保存。
+    """
+    body = _require_object(payload, "请求体")
+    name = str(body.get("name", "")).strip().lower()
+    if not name:
+        raise ApiError("缺少 name 字段")
+    registry = _registry(settings)
+    provider = registry.providers.get(name)
+    if provider is None:
+        raise ApiError(f"provider 尚未保存：{name}（请先保存地址与密钥，再拉取模型目录）")
+    if provider.protocol not in llm.SUPPORTED_PROTOCOLS:
+        raise ApiError(f"协议 {provider.protocol} 暂未支持模型目录")
+    key = _keys(settings, registry).get(name, "")
+    if not key:
+        raise ApiError("未配置 API Key，无法拉取模型目录", 400)
+    try:
+        models = llm.fetch_models(provider.base_url, key)
+    except llm.LLMError as exc:
+        raise ApiError(exc.message[:300], 502) from exc
+    return {"provider": name, "base_url": provider.base_url, "models": models, "count": len(models)}
 
 
 def _read_models_payload(settings: Settings) -> dict[str, Any]:
@@ -272,6 +392,24 @@ def handle_models_save(payload: Any, settings: Settings) -> dict[str, Any]:
         label = str(body.get("label", "")).strip() or name
         if len(label) > 40:
             raise ApiError("显示名称过长（≤40 字）")
+        protocol = str(body.get("protocol") or "openai").strip().lower()
+        if protocol not in llm.PROTOCOLS:
+            raise ApiError(f"不支持的协议：{protocol}（可选 {', '.join(llm.PROTOCOLS)}）")
+        current = _read_models_payload(settings)
+        providers = current.get("providers")
+        if not isinstance(providers, dict):
+            raise ApiError("模型注册表缺少 providers，未做修改", 500)
+        existing = providers.get(name)
+        if not isinstance(existing, dict):
+            existing = {}
+        retry_raw = body.get("retry")
+        retry = (
+            str(retry_raw).strip().lower()
+            if retry_raw not in (None, "")
+            else str(existing.get("retry") or "default").strip().lower()
+        )
+        if retry not in llm.RETRY_POLICIES:
+            raise ApiError(f"不支持的重试策略：{retry}（可选 {', '.join(llm.RETRY_POLICIES)}）")
         raw_temp = body.get("temperature")
         temperature: float | None = None
         if raw_temp not in (None, ""):
@@ -281,16 +419,24 @@ def handle_models_save(payload: Any, settings: Settings) -> dict[str, Any]:
                 raise ApiError("temperature 必须是数字") from None
             if not 0 <= temperature <= 2:
                 raise ApiError("temperature 需在 0–2 之间")
+        elif existing.get("temperature") is not None:
+            # 编辑时未提交 temperature 视为「保持原值」，避免静默丢失配置
+            try:
+                temperature = float(existing["temperature"])
+            except (TypeError, ValueError):
+                temperature = None
         api_key = str(body.get("api_key", "") or "").strip()
         if api_key:
             _check_api_key(name, api_key)  # 先校验 Key，避免配置已写、Key 写失败
 
-        current = _read_models_payload(settings)
-        providers = current.get("providers")
-        if not isinstance(providers, dict):
-            raise ApiError("模型注册表缺少 providers，未做修改", 500)
         created = name not in providers
-        entry: dict[str, Any] = {"label": label, "base_url": base_url, "model": model}
+        entry: dict[str, Any] = {
+            "label": label,
+            "base_url": base_url,
+            "model": model,
+            "protocol": protocol,
+            "retry": retry,
+        }
         if temperature is not None:
             entry["temperature"] = temperature
         providers[name] = entry
@@ -413,8 +559,35 @@ def _changelog_path(settings: Settings) -> Path:
 
 
 def handle_version(settings: Settings) -> dict[str, Any]:
-    """GET /api/version：页面标题与页脚显示版本号。"""
+    """GET /api/version：页面标题与页脚显示版本号（无需登录）。"""
     return {"version": __version__, "title": "网络告警根因分析 Agent"}
+
+
+def handle_login(payload: Any, settings: Settings, client_ip: str = "") -> dict[str, Any]:
+    """POST /api/login：校验本机密码并签发内存会话。
+
+    返回的 token 由 server 层写入 HttpOnly Cookie，响应体里会被移除，避免脚本读取。
+    """
+    body = _require_object(payload, "请求体")
+    password = str(body.get("password", "") or "")
+    if not password:
+        raise ApiError("请输入密码", 400)
+    try:
+        ok = settings.auth.verify_password(password, client_ip)
+    except auth.AuthError as exc:
+        raise ApiError(exc.message, exc.status) from exc
+    if not ok:
+        log.warning("登录失败（来源 %s）", client_ip or "unknown")
+        raise ApiError("密码错误", 401)
+    token, expires_at = settings.auth.create_session()
+    settings.auth.cleanup()
+    log.info("登录成功（来源 %s，会话数 %d）", client_ip or "unknown", len(settings.auth))
+    return {"ok": True, "token": token, "expires_at": expires_at, "expires_in": settings.auth.ttl}
+
+
+def handle_logout(_payload: Any, settings: Settings) -> dict[str, Any]:
+    """POST /api/logout：注销当前会话；server 层负责清 Cookie。"""
+    return {"ok": True}
 
 
 def _load_devices(settings: Settings) -> list:
@@ -445,6 +618,7 @@ def handle_inventory(settings: Settings) -> dict[str, Any]:
                 "vendor": device.vendor or "huawei",
                 "protocol": device.protocol,
                 "has_password": bool(device.password),
+                "enabled": device.enabled,
             }
             for device in devices
         ],
@@ -471,12 +645,15 @@ def handle_collect(payload: Any, settings: Settings) -> dict[str, Any]:
         raise ApiError(f"不支持的采集意图：{', '.join(unknown)}")
 
     devices = _load_devices(settings)
+    disabled = [device.name for device in devices if not device.enabled]
+    devices = [device for device in devices if device.enabled]
 
     if names:
         wanted = set(names)
         devices = [device for device in devices if device.name in wanted]
         if not devices:
-            raise ApiError("清单里没有匹配的设备")
+            hint = f"（已禁用：{', '.join(sorted(disabled))}）" if disabled else ""
+            raise ApiError(f"清单里没有可采集的匹配设备{hint}")
 
     if body.get("paging_off"):
         for device in devices:
@@ -496,7 +673,7 @@ def handle_collect(payload: Any, settings: Settings) -> dict[str, Any]:
         }
         for name, info in devices_payload["devices"].items()
     ]
-    return {"devices": devices_payload, "summary": summary}
+    return {"devices": devices_payload, "summary": summary, "disabled": disabled}
 
 
 def handle_changelog(settings: Settings) -> dict[str, Any]:

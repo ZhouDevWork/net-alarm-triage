@@ -18,6 +18,7 @@ from ..analyzer import analyze_all as rule_analyze_all
 from ..analyzer import analyze_group as rule_analyze_group
 from ..audit import AuditLog
 from ..evidence import Bundle
+from ..limits import Limits, clip
 from ..llm import LLMClient, extract_json
 from ..router import Group, RouteResult
 from ..rules import RuleSet
@@ -28,9 +29,40 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", "", text or "")
 
 
-def _fact_lines(bundle: Bundle, group: Group, limit: int = 40) -> list[str]:
-    # facts_for 接收设备名集合；直接传单个字符串会被 set() 拆成字符而查不到事实
-    return [fact.cite() for fact in bundle.facts_for(group.devices)][:limit]
+def _fact_lines(
+    bundle: Bundle,
+    group: Group,
+    limits: Limits | None = None,
+    audit: AuditLog | None = None,
+) -> tuple[list[str], list[str]]:
+    """证据行按字符预算裁剪：优先保留前若干条高相关事实，截断尾部低价值回显。"""
+    limits = limits or Limits()
+    raw = [fact.cite() for fact in bundle.facts_for(group.devices)]
+    notes: list[str] = []
+    if len(raw) > limits.max_evidence_lines:
+        notes.append(f"证据行 {len(raw)} 条超出上限，仅保留前 {limits.max_evidence_lines} 条")
+    selected = raw[: limits.max_evidence_lines]
+    lines: list[str] = []
+    total = 0
+    clipped = 0
+    for line in selected:
+        text = clip(line, limits.max_fact_chars)
+        if len(text) != len(line):
+            clipped += 1
+        if total + len(text) > limits.max_echo_chars:
+            notes.append(f"回显原文超出 {limits.max_echo_chars} 字符预算，已丢弃后续证据行")
+            break
+        lines.append(text)
+        total += len(text)
+    if clipped:
+        notes.append(f"{clipped} 条证据行已截断到 {limits.max_fact_chars} 字符")
+    if notes and audit is not None:
+        audit.add(
+            step="truncate",
+            error="推理输入已裁剪：" + "；".join(notes),
+            group_id=group.group_id,
+        )
+    return lines, notes
 
 
 def _parse_hypotheses(raw: str, corpus_lines: Sequence[str]) -> list[Hypothesis]:
@@ -76,7 +108,9 @@ def analyze_group(
     client: LLMClient | None = None,
     audit: AuditLog | None = None,
     use_llm: bool = True,
+    limits: Limits | None = None,
 ) -> tuple[Analysis, Outcome]:
+    limits = limits or Limits()
     baseline = rule_analyze_group(
         group, rules, bundle, meta, commands_cfg, allow_sensitive=allow_sensitive
     )
@@ -84,13 +118,13 @@ def analyze_group(
     if not use_llm or client is None or not client.usable or root is None:
         return baseline, Outcome()
 
-    facts = _fact_lines(bundle, group)
+    facts, _notes = _fact_lines(bundle, group, limits, audit)
     corpus = facts + [f"{root.title} {root.detail}"]
     root_payload = {
         "alarm_id": root.alarm_id,
         "device_name": root.device_name,
         "title": root.title,
-        "detail": root.detail[:300],
+        "detail": clip(root.detail, limits.max_alarm_detail_chars),
         "severity": root.severity,
     }
     system, user = prompts.analyzer_messages(
@@ -129,6 +163,7 @@ def analyze_all(
     client: LLMClient | None = None,
     audit: AuditLog | None = None,
     use_llm: bool = True,
+    limits: Limits | None = None,
 ) -> tuple[list[Analysis], list[Outcome]]:
     groups = list(route_result.groups)
     if not groups:
@@ -145,6 +180,7 @@ def analyze_all(
             client=client,
             audit=audit,
             use_llm=use_llm,
+            limits=limits,
         )
 
     # 分组之间没有依赖，并行跑模型调用；结果仍按原分组顺序返回。

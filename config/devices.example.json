@@ -1,5 +1,5 @@
 {
-  "_comment": "设备清单示例：复制为 config/devices.local.json 后填写真实信息（已被 .gitignore 忽略）。password 可以留空，改用环境变量 NAT_DEV_<设备名>_PASSWORD 提供；paging_off=true 时只发送会话级分页关闭命令，不写入配置。",
+  "_comment": "设备清单示例：复制为 config/devices.local.json 后填写真实信息（已被 .gitignore 忽略）。password 可以留空，改用环境变量 NAT_DEV_<设备名>_PASSWORD 提供；paging_off=true 时只发送会话级分页关闭命令，不写入配置；enable 缺省为 true，置为 false 时该设备保留在清单里但不会被采集。",
   "devices": [
     {
       "name": "Core-SW-01",
@@ -10,7 +10,8 @@
       "vendor": "huawei",
       "protocol": "ssh",
       "timeout_seconds": 20,
-      "paging_off": false
+      "paging_off": false,
+      "enable": true
     },
     {
       "name": "Agg-SW-02",
@@ -20,7 +21,8 @@
       "password": "",
       "vendor": "h3c",
       "protocol": "ssh",
-      "paging_off": false
+      "paging_off": false,
+      "enable": true
     }
   ]
 }
